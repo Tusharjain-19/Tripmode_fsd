@@ -31,6 +31,7 @@ export type VehicleMarker = {
   vehicleType?: "car" | "bike";
   status: ConvoyStatus;
   label: string;
+  vehicleLabel?: string;
   gapText?: string;
   isMe?: boolean;
   accuracyM?: number;
@@ -118,6 +119,7 @@ export function ConvoyMap({
   sosMarker = null,
   focusTarget = null,
   routeFitTrigger = 0,
+  recenterTrigger = 0,
   camera = "overview",
   onCameraChange,
   meId,
@@ -142,6 +144,7 @@ export function ConvoyMap({
   sosMarker?: SosMarker | null;
   focusTarget?: { lng: number; lat: number; key: number } | null;
   routeFitTrigger?: number;
+  recenterTrigger?: number;
   camera?: CameraMode;
   onCameraChange?: (next: CameraMode) => void;
   meId?: string;
@@ -353,8 +356,8 @@ export function ConvoyMap({
       container: containerRef.current,
       style: useDark ? DARK_STYLE : LIGHT_STYLE,
       center: route[0] ?? [75.7873, 26.9124],
-      zoom: mode === "live" ? 16 : 6,
-      pitch: mode === "live" ? 38 : 0,
+      zoom: mode === "live" ? 17 : 6,
+      pitch: mode === "live" ? 56 : 0,
       interactive,
       attributionControl: false,
     });
@@ -485,6 +488,8 @@ export function ConvoyMap({
       headingDeg: v.heading ?? 0,
       status: v.status,
       label: v.label,
+      ...(v.vehicleLabel ? { vehicleLabel: v.vehicleLabel } : {}),
+      ...(v.speedKmh !== undefined ? { speedKmh: v.speedKmh } : {}),
       ...(v.gapText ? { gapText: v.gapText } : {}),
       isMe: Boolean(v.isMe || v.id === meId),
       online: v.online !== false,
@@ -620,7 +625,7 @@ export function ConvoyMap({
         m.easeTo({
           center: [me.lng, me.lat],
           bearing: me.heading ?? 0,
-          pitch: mode === "live" ? 48 : 0,
+          pitch: mode === "live" ? 56 : 0,
           zoom: targetZoom,
           padding:
             mode === "live"
@@ -649,7 +654,7 @@ export function ConvoyMap({
         },
       );
     }
-  }, [camera, mode, route, vehicles, meId]);
+  }, [camera, mode, route, vehicles, meId, recenterTrigger]);
 
   // Sync pitstop pins
   useEffect(() => {

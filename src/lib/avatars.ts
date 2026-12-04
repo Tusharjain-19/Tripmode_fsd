@@ -28,7 +28,7 @@ export const COLOURS: ColourDef[] = [
 ];
 
 export const DEFAULT_AVATAR: { avatarId: AvatarId; colour: string } = {
-  avatarId: "puck",
+  avatarId: "suv",
   colour: "#1E9BFF",
 };
 

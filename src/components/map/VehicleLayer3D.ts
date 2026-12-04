@@ -15,6 +15,8 @@ export interface VehicleState3D {
   headingDeg: number;
   status: ConvoyStatus;
   label?: string;
+  vehicleLabel?: string;
+  speedKmh?: number;
   gapText?: string;
   isMe: boolean;
   online: boolean;
@@ -55,8 +57,7 @@ type VehicleInstance = {
   t0: number;
   duration: number;
   group: THREE.Group;
-  ringMat: THREE.MeshBasicMaterial;
-  discMat: THREE.MeshBasicMaterial;
+  haloMat: THREE.MeshBasicMaterial;
   bodyMats: THREE.MeshStandardMaterial[];
   pillMarker?: Marker;
   avatarLoadedKey: string;
@@ -64,6 +65,46 @@ type VehicleInstance = {
 
 function shortestAngleDelta(fromDeg: number, toDeg: number): number {
   return ((toDeg - fromDeg + 540) % 360) - 180;
+}
+
+// Compensate MapLibre's South (+Y) Mercator axis on the camera projection so scene stays right-handed (+det).
+const FLIP_MERCATOR_Y = new THREE.Matrix4().makeScale(1, -1, 1);
+
+function createHaloTexture(): THREE.CanvasTexture | null {
+  if (typeof document === "undefined") return null;
+  const size = 128;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+
+  const c = size / 2;
+  const g = ctx.createRadialGradient(c, c, size * 0.05, c, c, size * 0.48);
+  g.addColorStop(0, "rgba(18, 22, 28, 0.34)");
+  g.addColorStop(0.42, "rgba(255, 255, 255, 0.14)");
+  g.addColorStop(0.72, "rgba(255, 255, 255, 0.45)");
+  g.addColorStop(0.82, "rgba(255, 255, 255, 0.22)");
+  g.addColorStop(1, "rgba(255, 255, 255, 0)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function formatPillLabel(v: VehicleState3D): string {
+  const name = v.isMe ? `${v.label || "You"} (You)` : (v.label ?? "Friend");
+  const details: string[] = [];
+  if (v.vehicleLabel && !v.isMe) details.push(v.vehicleLabel);
+  if (!v.online) {
+    details.push("Offline");
+  } else {
+    if (typeof v.speedKmh === "number" && v.speedKmh > 0) details.push(`${v.speedKmh} km/h`);
+    if (v.gapText) details.push(v.gapText);
+  }
+  return details.length > 0 ? `${name} · ${details.join(" · ")}` : name;
 }
 
 // Module-level shared GLTF template cache so route/2D-3D switches never re-download .glb assets
@@ -80,6 +121,7 @@ export class VehicleLayer3D implements CustomLayerInterface {
   private scene = new THREE.Scene();
   private camera = new THREE.Camera();
   private vehicles = new Map<string, VehicleInstance>();
+  private haloTexture: THREE.CanvasTexture | null = null;
   private quality: "high" | "low" = "high";
   private disposed = false;
 
@@ -91,16 +133,22 @@ export class VehicleLayer3D implements CustomLayerInterface {
       antialias: this.quality === "high",
     });
     this.renderer.autoClear = false;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
+    if (!this.haloTexture) {
+      this.haloTexture = createHaloTexture();
+    }
 
-    const hemi = new THREE.HemisphereLight(0xffffff, 0x9aa0a6, 1.05);
+    const hemi = new THREE.HemisphereLight(0xffffff, 0x6f7680, 1.35);
     hemi.position.set(0, 0, 1);
     this.scene.add(hemi);
-    this.scene.add(new THREE.AmbientLight(0xffffff, 0.7));
-    const dir = new THREE.DirectionalLight(0xffffff, 1.55);
-    dir.position.set(0.35, 0.45, 1.4).normalize();
+    this.scene.add(new THREE.AmbientLight(0xffffff, 0.55));
+    const dir = new THREE.DirectionalLight(0xfffdf8, 1.75);
+    dir.position.set(0.45, -0.35, 1.3).normalize();
     this.scene.add(dir);
-    const rim = new THREE.DirectionalLight(0xe8f0fe, 0.65);
-    rim.position.set(-0.5, -0.6, 0.9).normalize();
+    const rim = new THREE.DirectionalLight(0xdbeafe, 0.7);
+    rim.position.set(-0.6, 0.5, 0.9).normalize();
     this.scene.add(rim);
 
     for (const inst of this.vehicles.values()) {
@@ -118,6 +166,8 @@ export class VehicleLayer3D implements CustomLayerInterface {
     }
     this.renderer?.dispose();
     this.renderer = null;
+    this.haloTexture?.dispose();
+    this.haloTexture = null;
     this.map = null;
   }
 
@@ -187,8 +237,8 @@ export class VehicleLayer3D implements CustomLayerInterface {
     if (inst.avatarLoadedKey === key) return;
     inst.avatarLoadedKey = key;
 
-    // Remove previous vehicle mesh children (preserve ring & disc at index 0,1)
-    while (inst.group.children.length > 2) {
+    // Remove previous vehicle mesh children (preserve smooth halo plane at index 0)
+    while (inst.group.children.length > 1) {
       const child = inst.group.children[inst.group.children.length - 1]!;
       inst.group.remove(child);
     }
@@ -196,7 +246,7 @@ export class VehicleLayer3D implements CustomLayerInterface {
 
     if (avatarId === "puck") {
       const { root, bodyMats } = this.buildPuckMesh(colour);
-      root.position.z = 0.85;
+      root.position.z = 0.08;
       inst.bodyMats = bodyMats;
       inst.group.add(root);
       this.map?.triggerRepaint();
@@ -206,7 +256,7 @@ export class VehicleLayer3D implements CustomLayerInterface {
     void this.loadModel(avatarId).then((template) => {
       if (this.disposed || !template || inst.avatarLoadedKey !== key) return;
       const clone = SkeletonUtils.clone(template);
-      clone.position.z = 0.85;
+      clone.position.z = 0.04;
       clone.traverse((obj) => {
         if ((obj as { isMesh?: boolean }).isMesh) {
           const mesh = obj as THREE.Mesh;
@@ -215,9 +265,9 @@ export class VehicleLayer3D implements CustomLayerInterface {
             const mat = orig.clone();
             mat.color.set(colour);
             mat.emissive.set(colour);
-            mat.emissiveIntensity = inst.state.online ? 0.16 : 0.04;
-            mat.roughness = 0.28;
-            mat.metalness = 0.12;
+            mat.emissiveIntensity = inst.state.online ? 0.05 : 0.02;
+            mat.roughness = 0.24;
+            mat.metalness = 0.1;
             mat.transparent = !inst.state.online;
             mat.opacity = inst.state.online ? 1 : 0.4;
             mesh.material = mat;
@@ -236,37 +286,31 @@ export class VehicleLayer3D implements CustomLayerInterface {
 
     if (!inst) {
       const group = new THREE.Group();
-      const ringMat = new THREE.MeshBasicMaterial({
+      const haloMat = new THREE.MeshBasicMaterial({
         color: STATUS_HEX[v.status] ?? 0x1e8e3e,
-        side: THREE.DoubleSide,
+        map: this.haloTexture ?? createHaloTexture(),
         transparent: true,
-        opacity: 0.65,
-      });
-      const discMat = new THREE.MeshBasicMaterial({
-        color: STATUS_HEX[v.status] ?? 0x1e8e3e,
-        side: THREE.DoubleSide,
-        transparent: true,
-        opacity: 0.14,
+        opacity: v.isMe ? 0.55 : 0.72,
+        depthWrite: false,
       });
 
-      const ring = new THREE.Mesh(new THREE.RingGeometry(2.4, 2.7, 36), ringMat);
-      ring.position.z = 0.02;
-      const disc = new THREE.Mesh(new THREE.CircleGeometry(2.4, 36), discMat);
-      disc.position.z = 0.01;
-      group.add(ring, disc);
+      const halo = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 4.6), haloMat);
+      halo.position.z = 0.01;
+      group.add(halo);
 
       let pillMarker: Marker | undefined;
-      if (!v.isMe && v.label) {
-        const pill = document.createElement("div");
+      if (v.label) {
+        const pill = document.createElement("button");
+        pill.type = "button";
         pill.className =
-          "rounded-full px-2.5 py-0.5 text-[11px] font-medium text-white shadow-2 whitespace-nowrap cursor-pointer";
-        pill.style.backgroundColor = STATUS_CSS[v.status] ?? "#1E8E3E";
-        pill.textContent = v.gapText ? `${v.label} · ${v.gapText}` : v.label;
-        if (v.onClick) pill.addEventListener("click", v.onClick);
-        pillMarker = new maplibregl.Marker({ element: pill, offset: [0, -40] }).setLngLat([
-          v.lng,
-          v.lat,
-        ]);
+          "rounded-full px-2.5 py-1 text-[11px] font-semibold text-white shadow-2 border border-white/80 whitespace-nowrap cursor-pointer hover:scale-105 transition-transform flex items-center gap-1";
+        pill.style.backgroundColor = v.isMe ? "#1A73E8" : (STATUS_CSS[v.status] ?? "#1E8E3E");
+        pill.textContent = formatPillLabel(v);
+        pill.onclick = () => inst?.state.onClick?.();
+        pillMarker = new maplibregl.Marker({
+          element: pill,
+          offset: [0, v.isMe ? -34 : -40],
+        }).setLngLat([v.lng, v.lat]);
         if (this.map) pillMarker.addTo(this.map);
       }
 
@@ -281,8 +325,7 @@ export class VehicleLayer3D implements CustomLayerInterface {
         t0: now,
         duration: 0,
         group,
-        ringMat,
-        discMat,
+        haloMat,
         bodyMats: [],
         ...(pillMarker ? { pillMarker } : {}),
         avatarLoadedKey: "",
@@ -305,8 +348,8 @@ export class VehicleLayer3D implements CustomLayerInterface {
       inst.state = v;
 
       const ringColor = v.online ? (STATUS_HEX[v.status] ?? 0x1e8e3e) : 0x80868b;
-      inst.ringMat.color.setHex(ringColor);
-      inst.discMat.color.setHex(ringColor);
+      inst.haloMat.color.setHex(ringColor);
+      inst.haloMat.opacity = v.online ? (v.isMe ? 0.55 : 0.72) : 0.35;
       for (const bm of inst.bodyMats) {
         bm.transparent = !v.online;
         bm.opacity = v.online ? 1 : 0.4;
@@ -315,12 +358,12 @@ export class VehicleLayer3D implements CustomLayerInterface {
       if (inst.pillMarker) {
         inst.pillMarker.setLngLat([v.lng, v.lat]);
         const el = inst.pillMarker.getElement();
-        el.style.backgroundColor = v.online ? (STATUS_CSS[v.status] ?? "#1E8E3E") : "#80868B";
-        el.textContent = !v.online
-          ? `${v.label ?? "Driver"} · Offline`
-          : v.gapText
-            ? `${v.label ?? "Driver"} · ${v.gapText}`
-            : (v.label ?? "");
+        el.style.backgroundColor = v.isMe
+          ? "#1A73E8"
+          : v.online
+            ? (STATUS_CSS[v.status] ?? "#1E8E3E")
+            : "#80868B";
+        el.textContent = formatPillLabel(v);
       }
     }
 
@@ -364,7 +407,7 @@ export class VehicleLayer3D implements CustomLayerInterface {
     // Zoom-compensated scale so ONLY the 3D bike/car stands out crisply floating above roads
     const pxMeters =
       (40075016 * Math.cos((this.map.getCenter().lat * Math.PI) / 180)) / (512 * Math.pow(2, zoom));
-    const desiredWorldLength = Math.max(8, pxMeters * 64);
+    const desiredWorldLength = Math.max(7.5, pxMeters * 54);
     let animating = false;
 
     for (const inst of this.vehicles.values()) {
@@ -375,25 +418,22 @@ export class VehicleLayer3D implements CustomLayerInterface {
       const lat = inst.fromLat + (inst.toLat - inst.fromLat) * t;
       const heading = inst.fromHeading + shortestAngleDelta(inst.fromHeading, inst.toHeading) * t;
 
-      // Float 3.5 m above the 2D flat road plane so route casing & tiles stay cleanly beneath
-      const merc = maplibregl.MercatorCoordinate.fromLngLat([lng, lat], 3.5);
+      // Keep car just above the road plane; positive scale preserves CCW winding with FLIP_MERCATOR_Y.
+      const merc = maplibregl.MercatorCoordinate.fromLngLat([lng, lat], 0.45);
       const meterScale = merc.meterInMercatorCoordinateUnits();
       const def = getAvatar(inst.state.avatar);
-      const selfBoost = inst.state.isMe ? 1.22 : 1;
-      const scaleFactor = (desiredWorldLength / Math.max(1.8, def.lengthMeters)) * selfBoost;
+      const selfBoost = inst.state.isMe ? 1.2 : 1;
+      const s = meterScale * (desiredWorldLength / Math.max(1.8, def.lengthMeters)) * selfBoost;
 
-      inst.group.position.set(merc.x, merc.y, merc.z ?? 0);
-      // Negative Y compensates MapLibre Mercator's South (+Y) axis to keep faces CCW and nose North at heading 0
-      inst.group.scale.set(
-        meterScale * scaleFactor,
-        -meterScale * scaleFactor,
-        meterScale * scaleFactor,
-      );
-      // Positive heading rotates North (-Y mercator) clockwise toward East (+X mercator)
-      inst.group.rotation.set(0, 0, (heading * Math.PI) / 180);
+      inst.group.position.set(merc.x, -merc.y, merc.z ?? 0);
+      inst.group.scale.set(s, s, s);
+      // In right-handed (East=+X, North=+Y, Up=+Z), clockwise heading rotates around Z negatively.
+      inst.group.rotation.set(0, 0, -(heading * Math.PI) / 180);
     }
 
-    this.camera.projectionMatrix = new THREE.Matrix4().fromArray(Array.from(matrix));
+    this.camera.projectionMatrix = new THREE.Matrix4()
+      .fromArray(Array.from(matrix))
+      .multiply(FLIP_MERCATOR_Y);
     this.renderer.resetState();
     gl.clear(gl.DEPTH_BUFFER_BIT);
     this.renderer.render(this.scene, this.camera);

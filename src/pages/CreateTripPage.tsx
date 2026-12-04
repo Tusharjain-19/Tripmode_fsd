@@ -1,7 +1,7 @@
 import { Suspense, useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { BottomSheet, type SheetSnap } from "@/components/BottomSheet";
-import { ConvoyMap } from "@/components/ConvoyMap";
+import { ConvoyMap, type CameraMode } from "@/components/ConvoyMap";
 import { Button, Icon, Input, RequireAuth, Segmented } from "@/components/UI";
 import routesData from "@/data/routes.json";
 import type { Session } from "@/lib/auth";
@@ -52,6 +52,7 @@ function CreateInner({ session }: { session: Session }) {
 
   const [step, setStep] = useState(0);
   const [snap, setSnap] = useState<SheetSnap>("half");
+  const [previewCamera, setPreviewCamera] = useState<CameraMode>("overview");
 
   const [stops, setStops] = useState<StopNode[]>(() => {
     const oParam = searchParams.get("origin");
@@ -312,9 +313,22 @@ function CreateInner({ session }: { session: Session }) {
             const origIdx = routes.findIndex((r) => r.coords === altRoutes[altIdx]);
             if (origIdx >= 0) setRouteIndex(origIdx);
           }}
-          camera="overview"
+          camera={previewCamera}
+          onCameraChange={setPreviewCamera}
         />
       </div>
+
+      {/* Re-centre preview route pill if panned/zoomed */}
+      {previewCamera === "free" && (
+        <button
+          type="button"
+          onClick={() => setPreviewCamera("overview")}
+          className="fixed top-4 left-4 lg:left-[424px] z-[20] inline-flex h-11 items-center gap-1.5 rounded-full bg-surface text-primary border border-outline/70 px-4 text-[13px] font-semibold shadow-2 hover:bg-surface-variant cursor-pointer"
+        >
+          <Icon name="my_location" className="text-[18px]" />
+          <span>Re-centre</span>
+        </button>
+      )}
 
       {/* Floating Top-Right Close Button */}
       <Link

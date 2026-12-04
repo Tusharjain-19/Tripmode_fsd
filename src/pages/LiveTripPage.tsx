@@ -206,6 +206,7 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
   const [snap, setSnap] = useState<SheetSnap>("peek");
   const [tab, setTab] = useState<"convoy" | "chat" | "stops">("convoy");
   const [camera, setCamera] = useState<CameraMode>("follow");
+  const [recenterKey, setRecenterKey] = useState(0);
   const [qualityPref, setQualityPref] = useState<QualityPref>(() => {
     try {
       const saved = localStorage.getItem("tripmode.3dQuality");
@@ -564,7 +565,9 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
 
     const base = approved.map((m, idx) => {
       const pos = positions[m.userId];
-      const fallbackCoord = activeCoords[Math.min(activeCoords.length - 1, idx)] ?? [75.78, 26.91];
+      const fallbackCoord = activeCoords[Math.min(activeCoords.length - 1, idx * 3)] ?? [
+        75.78, 26.91,
+      ];
       let lng = m.userId === uid && activeFix ? activeFix.lng : (pos?.lng ?? fallbackCoord[0]);
       let lat = m.userId === uid && activeFix ? activeFix.lat : (pos?.lat ?? fallbackCoord[1]);
       let heading =
@@ -640,6 +643,8 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
         isMe: b.m.userId === uid,
       });
 
+      const gapText =
+        b.m.userId === leaderId ? "Leader" : gapKm > 0.05 ? `${gapKm.toFixed(1)} km` : "";
       markers.push({
         id: b.m.userId,
         lat: b.lat,
@@ -650,13 +655,23 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
         vehicleType: b.m.vehicleType,
         avatarId,
         avatarColour,
-        gapText: b.m.userId === leaderId ? "Leader" : gapKm > 0.05 ? `${gapKm.toFixed(1)} km` : "",
+        gapText,
         status,
         label: b.m.displayName,
+        vehicleLabel: b.m.vehicleLabel,
         isMe: b.m.userId === uid,
         accuracyM: 15,
         online: b.online,
-        ...(b.m.userId === uid ? { onClick: () => setAvatarOpen(true) } : {}),
+        onClick:
+          b.m.userId === uid
+            ? () => setAvatarOpen(true)
+            : () => {
+                setCamera("free");
+                setFocusTarget({ lng: b.lng, lat: b.lat, key: Date.now() });
+                setToast(
+                  `${b.m.displayName} · ${b.m.vehicleLabel} · ${b.speedKmh} km/h (${status})`,
+                );
+              },
       });
     }
 
@@ -1238,6 +1253,7 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
           sosMarker={sosMarker}
           focusTarget={focusTarget}
           routeFitTrigger={routeFitTrigger}
+          recenterTrigger={recenterKey}
           {...(trip.waypoints
             ? {
                 waypoints: trip.waypoints.map((w, i) => ({
@@ -1488,6 +1504,72 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
             </button>
           )}
         </div>
+
+        {/* Live Convoy Friends Strip — shows every driver's name, vehicle, speed & gap on screen */}
+        {railVehicles.length > 0 && (
+          <div className="pointer-events-auto flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+            {railVehicles.map((rv) => {
+              const mv = mapVehicles.find((v) => v.id === rv.userId);
+              const statusDot =
+                rv.status === "Separated"
+                  ? "bg-[#D93025]"
+                  : rv.status === "Drifting"
+                    ? "bg-[#E37400]"
+                    : rv.status === "Leading"
+                      ? "bg-[#1A73E8]"
+                      : rv.status === "Offline"
+                        ? "bg-[#80868B]"
+                        : "bg-[#1E8E3E]";
+              return (
+                <button
+                  key={rv.userId}
+                  type="button"
+                  onClick={() => {
+                    if (rv.isMe) {
+                      unlockVoice();
+                      setFocusTarget(null);
+                      setCamera("follow");
+                      setRecenterKey((k) => k + 1);
+                    } else if (mv) {
+                      setCamera("free");
+                      setFocusTarget({ lng: mv.lng, lat: mv.lat, key: Date.now() });
+                      setToast(
+                        `${rv.name} · ${rv.vehicleLabel} · ${rv.speedKmh} km/h (${rv.status})`,
+                      );
+                    }
+                  }}
+                  className={cn(
+                    "shrink-0 inline-flex items-center gap-2 rounded-full bg-surface/95 backdrop-blur-sm border px-2.5 py-1.5 shadow-1 hover:bg-surface-variant transition-colors cursor-pointer",
+                    rv.isMe ? "border-primary/50" : "border-outline/70",
+                  )}
+                >
+                  <span
+                    className="relative flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-mono font-bold text-white"
+                    style={{ backgroundColor: mv?.avatarColour ?? VEHICLE_HEX[rv.color] }}
+                  >
+                    {rv.letter}
+                    <span
+                      className={cn(
+                        "absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-white",
+                        statusDot,
+                      )}
+                    />
+                  </span>
+                  <div className="text-left leading-tight">
+                    <div className="text-[12px] font-semibold text-on-surface whitespace-nowrap">
+                      {rv.name}
+                      {rv.isMe ? " (You)" : ""}
+                    </div>
+                    <div className="text-[10px] text-on-surface-muted tabular-nums whitespace-nowrap">
+                      {rv.vehicleLabel} · {rv.speedKmh} km/h
+                      {rv.gapM > 50 ? ` · ${(rv.gapM / 1000).toFixed(1)} km` : ""}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {/* Proactive Traffic / Faster / Similar ETA Reroute Suggestion Card */}
         {recommendedSwitch &&
@@ -1940,20 +2022,28 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
             : "hidden sm:[@media(orientation:landscape)_and_(max-height:560px)]:flex lg:flex lg:bottom-10 sm:[@media(orientation:landscape)_and_(max-height:560px)]:bottom-8",
         )}
       >
-        {camera !== "follow" && (
-          <button
-            type="button"
-            aria-label="Re-centre map to my vehicle"
-            onClick={() => {
-              unlockVoice();
-              setCamera("follow");
-            }}
-            className="inline-flex h-11 items-center gap-1.5 rounded-full bg-surface text-primary border border-outline/70 px-4 text-[13px] font-semibold shadow-2 hover:bg-surface-variant active:scale-[0.98] cursor-pointer animate-in fade-in slide-in-from-bottom-2 duration-150"
-          >
-            <Icon name="my_location" className="text-[19px]" />
-            <span>Re-centre</span>
-          </button>
-        )}
+        <button
+          type="button"
+          aria-label="Re-centre map to my vehicle"
+          onClick={() => {
+            unlockVoice();
+            setFocusTarget(null);
+            setCamera("follow");
+            setRecenterKey((k) => k + 1);
+          }}
+          className={cn(
+            "inline-flex h-11 items-center gap-1.5 rounded-full border px-4 text-[13px] font-semibold shadow-2 active:scale-[0.98] cursor-pointer transition-all",
+            camera !== "follow"
+              ? "bg-surface text-primary border-primary/50 ring-2 ring-primary/25 shadow-3 hover:bg-surface-variant"
+              : "bg-surface/95 text-on-surface border-outline/70 hover:bg-surface-variant",
+          )}
+        >
+          <Icon
+            name={camera !== "follow" ? "my_location" : "navigation"}
+            className={cn("text-[19px]", camera !== "follow" ? "text-primary" : "text-primary")}
+          />
+          <span>Re-centre</span>
+        </button>
 
         <div className="flex items-center gap-2">
           <div
@@ -2117,7 +2207,24 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
             <ConvoyRail
               vehicles={railVehicles}
               totalKm={totalKm}
-              onSelect={() => setCamera("overview")}
+              onSelect={(selectedId) => {
+                const mv = mapVehicles.find((v) => v.id === selectedId);
+                if (!mv) {
+                  setCamera("overview");
+                  return;
+                }
+                if (mv.isMe) {
+                  unlockVoice();
+                  setFocusTarget(null);
+                  setCamera("follow");
+                  setRecenterKey((k) => k + 1);
+                } else {
+                  setCamera("free");
+                  setFocusTarget({ lng: mv.lng, lat: mv.lat, key: Date.now() });
+                  setToast(`${mv.label} · ${mv.vehicleLabel ?? ""} · ${mv.speedKmh ?? 0} km/h`);
+                }
+                if (snap !== "peek") setSnap("peek");
+              }}
             />
           </div>
         )}

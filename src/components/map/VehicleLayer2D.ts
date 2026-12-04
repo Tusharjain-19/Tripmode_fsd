@@ -26,9 +26,22 @@ function makeSpriteSvg(avatar: AvatarId, colour: string): string {
   return `<svg viewBox="0 0 36 36" width="36" height="36"><rect x="9" y="4" width="18" height="28" rx="6" fill="${colour}" stroke="#fff" stroke-width="2"/><rect x="11" y="10" width="14" height="7" rx="2" fill="#202124" opacity="0.75"/></svg>`;
 }
 
+function formatPillLabel(v: VehicleState3D): string {
+  const name = v.isMe ? `${v.label || "You"} (You)` : (v.label ?? "Friend");
+  const details: string[] = [];
+  if (v.vehicleLabel && !v.isMe) details.push(v.vehicleLabel);
+  if (!v.online) {
+    details.push("Offline");
+  } else {
+    if (typeof v.speedKmh === "number" && v.speedKmh > 0) details.push(`${v.speedKmh} km/h`);
+    if (v.gapText) details.push(v.gapText);
+  }
+  return details.length > 0 ? `${name} · ${details.join(" · ")}` : name;
+}
+
 export class VehicleLayer2D {
   private map: MLMap;
-  private markers = new Map<string, { marker: Marker; pill?: Marker }>();
+  private markers = new Map<string, { marker: Marker; pill?: Marker; state: VehicleState3D }>();
 
   constructor(map: MLMap) {
     this.map = map;
@@ -57,23 +70,26 @@ export class VehicleLayer2D {
           <div data-role="ring" class="absolute inset-0 rounded-full border-[3px] opacity-85"></div>
           <div data-role="sprite" class="transition-transform duration-200"></div>
         `;
-        if (v.onClick) el.addEventListener("click", v.onClick);
         const marker = new maplibregl.Marker({ element: el })
           .setLngLat([v.lng, v.lat])
           .addTo(this.map);
 
         let pill: Marker | undefined;
-        if (!v.isMe && v.label) {
-          const pillEl = document.createElement("div");
+        if (v.label) {
+          const pillEl = document.createElement("button");
+          pillEl.type = "button";
           pillEl.className =
-            "rounded-full px-2.5 py-0.5 text-[11px] font-medium text-white shadow-2 whitespace-nowrap";
-          pill = new maplibregl.Marker({ element: pillEl, offset: [0, -30] })
+            "rounded-full px-2.5 py-1 text-[11px] font-semibold text-white shadow-2 border border-white/80 whitespace-nowrap cursor-pointer hover:scale-105 transition-transform";
+          pill = new maplibregl.Marker({ element: pillEl, offset: [0, v.isMe ? -30 : -34] })
             .setLngLat([v.lng, v.lat])
             .addTo(this.map);
         }
-        entry = pill ? { marker, pill } : { marker };
+        entry = pill ? { marker, pill, state: v } : { marker, state: v };
+        el.onclick = () => entry?.state.onClick?.();
+        if (pill) pill.getElement().onclick = () => entry?.state.onClick?.();
         this.markers.set(v.id, entry);
       } else {
+        entry.state = v;
         entry.marker.setLngLat([v.lng, v.lat]);
         entry.pill?.setLngLat([v.lng, v.lat]);
       }
@@ -93,12 +109,8 @@ export class VehicleLayer2D {
 
       if (entry.pill) {
         const pel = entry.pill.getElement();
-        pel.style.backgroundColor = ringColor;
-        pel.textContent = !v.online
-          ? `${v.label ?? "Driver"} · Offline`
-          : v.gapText
-            ? `${v.label ?? "Driver"} · ${v.gapText}`
-            : (v.label ?? "");
+        pel.style.backgroundColor = v.isMe ? "#1A73E8" : ringColor;
+        pel.textContent = formatPillLabel(v);
       }
     }
   }
