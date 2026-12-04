@@ -71,17 +71,30 @@ export function SummaryPage() {
   return (
     <Layout title="Trip Summary" back="/">
       <div className="space-y-4">
-        <Card className="space-y-1">
-          <div className="text-[12px] font-medium text-formation">Trip complete</div>
-          <h2 className="text-[22px] leading-7 font-medium">
+        <Card className="space-y-2">
+          <div className="inline-flex items-center gap-1.5 rounded-full bg-formation/15 px-3 py-1 text-[12px] font-medium text-formation">
+            <Icon name="check_circle" filled className="text-[15px]" />
+            <span>Trip complete</span>
+          </div>
+          <h2 className="text-[22px] leading-7 font-medium text-on-surface">
             {storeTrip?.destination || storeTrip?.name || "Destination"}
           </h2>
-          <div className="text-[12px] text-on-surface-muted">
-            {new Date().toLocaleDateString(undefined, {
-              weekday: "short",
-              month: "short",
-              day: "numeric",
-            })}
+          <div className="text-[12px] text-on-surface-muted flex flex-wrap items-center gap-1.5">
+            {storeTrip?.origin && storeTrip?.destination && (
+              <>
+                <span>
+                  {storeTrip.origin} → {storeTrip.destination}
+                </span>
+                <span>·</span>
+              </>
+            )}
+            <span>
+              {new Date().toLocaleDateString(undefined, {
+                weekday: "short",
+                month: "short",
+                day: "numeric",
+              })}
+            </span>
           </div>
         </Card>
 
@@ -93,12 +106,14 @@ export function SummaryPage() {
             { label: "Longest gap", value: `${summary?.longestGapKm ?? 0} km`, icon: "straighten" },
             { label: "Pitstops", value: `${summary?.stops ?? 0}`, icon: "local_gas_station" },
           ].map((stat) => (
-            <Card key={stat.label} className="p-4 space-y-1">
-              <div className="flex items-center gap-1.5 text-[12px] text-on-surface-muted">
-                <Icon name={stat.icon} className="text-[16px] text-primary" />
+            <Card key={stat.label} className="p-4 space-y-2">
+              <div className="flex items-center gap-2 text-[12px] font-medium text-on-surface-muted">
+                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary-container text-primary shrink-0">
+                  <Icon name={stat.icon} className="text-[16px]" />
+                </span>
                 <span>{stat.label}</span>
               </div>
-              <div className="text-[32px] leading-10 font-medium tabular-nums text-on-surface">
+              <div className="text-[30px] sm:text-[32px] leading-9 sm:leading-10 font-medium tabular-nums text-on-surface">
                 {stat.value}
               </div>
             </Card>

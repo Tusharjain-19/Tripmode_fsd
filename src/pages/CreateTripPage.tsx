@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { BottomSheet, type SheetSnap } from "@/components/BottomSheet";
 import { ConvoyMap } from "@/components/ConvoyMap";
@@ -18,10 +18,12 @@ import {
   type Place,
   type RawRoute,
 } from "@/lib/geo";
+import { lazyRetry } from "@/lib/lazy-retry";
 import { tripStore } from "@/lib/trip-store";
 
-const AvatarPicker = lazy(() =>
-  import("@/components/AvatarPicker").then((m) => ({ default: m.AvatarPicker })),
+const AvatarPicker = lazyRetry(
+  () => import("@/components/AvatarPicker").then((m) => ({ default: m.AvatarPicker })),
+  "avatar-picker-create",
 );
 import { createTripRemote } from "@/lib/trip-sync";
 import { cn } from "@/lib/utils";
@@ -168,22 +170,31 @@ function CreateInner({ session }: { session: Session }) {
   }, [waypointKey]);
 
   const useMyLocation = () => {
-    if (!navigator.geolocation) return;
-    navigator.geolocation.getCurrentPosition(async (pos) => {
-      const lngLat: LngLat = [pos.coords.longitude, pos.coords.latitude];
-      const place = await reversePlace(lngLat).catch(() => ({
-        name: "Current location",
-        detail: `${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)}`,
-        lngLat,
-      }));
-      const cleanName = place.name || "Current location";
-      setStops((prev) =>
-        prev.map((s, idx) =>
-          idx === 0 ? { ...s, place: { ...place, name: cleanName }, query: cleanName } : s,
-        ),
-      );
-      setActiveStopId(null);
-    });
+    if (!navigator.geolocation) {
+      setError("Geolocation is not supported by your browser.");
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const lngLat: LngLat = [pos.coords.longitude, pos.coords.latitude];
+        const place = await reversePlace(lngLat).catch(() => ({
+          name: "Current location",
+          detail: `${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)}`,
+          lngLat,
+        }));
+        const cleanName = place.name || "Current location";
+        setStops((prev) =>
+          prev.map((s, idx) =>
+            idx === 0 ? { ...s, place: { ...place, name: cleanName }, query: cleanName } : s,
+          ),
+        );
+        setActiveStopId(null);
+      },
+      () => {
+        setError("Could not read your GPS location. Allow location access or search manually.");
+      },
+      { enableHighAccuracy: true, timeout: 8000 },
+    );
   };
 
   const swapEndpoints = () => {
@@ -363,7 +374,7 @@ function CreateInner({ session }: { session: Session }) {
               <Button
                 disabled={step === 0 && (!originStop?.place || !destStop?.place)}
                 onClick={() => {
-                  if (step === 0) void import("./LobbyPage");
+                  if (step === 0) void import("./LobbyPage").catch(() => undefined);
                   setStep((s) => s + 1);
                 }}
               >
@@ -569,8 +580,15 @@ function CreateInner({ session }: { session: Session }) {
                       )}
                     >
                       <div className="min-w-0">
-                        <div className="text-[14px] font-medium text-on-surface truncate">
-                          {r.name}
+                        <div className="flex items-center gap-2">
+                          <span className="text-[14px] font-medium text-on-surface truncate">
+                            {r.name}
+                          </span>
+                          {routeIndex === idx && (
+                            <span className="inline-flex items-center h-5 px-2 rounded-full bg-primary text-on-primary text-[10px] font-medium shrink-0">
+                              Selected
+                            </span>
+                          )}
                         </div>
                         <div className="text-[12px] text-on-surface-muted truncate">{r.via}</div>
                       </div>

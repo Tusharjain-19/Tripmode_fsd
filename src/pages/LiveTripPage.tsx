@@ -1,5 +1,5 @@
 import { QRCodeSVG } from "qrcode.react";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { BottomSheet, type SheetSnap } from "@/components/BottomSheet";
 import { ChatPanel } from "@/components/ChatPanel";
@@ -34,6 +34,7 @@ import { apiFetch } from "@/lib/api";
 import { DEFAULT_AVATAR, type AvatarId } from "@/lib/avatars";
 import { projectAlongKm, stepTurfDemo, useWakeLock } from "@/lib/demo-nav";
 import { matchOfflinePlaces, searchPlaces, useRoutes, type LngLat, type Place } from "@/lib/geo";
+import { lazyRetry } from "@/lib/lazy-retry";
 import { fetchGuidance, formatDistance, haversineM } from "@/lib/nav";
 import { NavigationEngine, type NavInputLeg, type NavState } from "@/lib/navigation";
 import { CATEGORIES, searchNearby, type NearbyPlace, type PlaceCategory } from "@/lib/places";
@@ -69,16 +70,25 @@ import {
 } from "@/lib/trip-sync";
 import { bearingDeg, useGeolocation } from "@/lib/use-geolocation";
 import { cn } from "@/lib/utils";
-import { isVoiceMuted, speak, toggleVoiceMuted, unlockVoice } from "@/lib/voice";
+import {
+  isAutoSpeakMessages,
+  isVoiceMuted,
+  setAutoSpeakMessages,
+  speak,
+  toggleVoiceMuted,
+  unlockVoice,
+} from "@/lib/voice";
 import { playVoiceClip, usePushToTalk, useVoiceBroadcast } from "@/lib/voice-ptt";
 import { useTripStore } from "@/store/tripStore";
 
-const QrScannerModal = lazy(() =>
-  import("@/components/QrScannerModal").then((m) => ({ default: m.QrScannerModal })),
+const QrScannerModal = lazyRetry(
+  () => import("@/components/QrScannerModal").then((m) => ({ default: m.QrScannerModal })),
+  "qr-scanner-trip",
 );
 
-const AvatarPicker = lazy(() =>
-  import("@/components/AvatarPicker").then((m) => ({ default: m.AvatarPicker })),
+const AvatarPicker = lazyRetry(
+  () => import("@/components/AvatarPicker").then((m) => ({ default: m.AvatarPicker })),
+  "avatar-picker-trip",
 );
 
 function routeTangentHeading(coords: LngLat[], lng: number, lat: number): number | null {
@@ -206,9 +216,17 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
     return "auto";
   });
   const [voiceMuted, setVoiceMutedState] = useState<boolean>(() => isVoiceMuted());
+  const [autoSpeakMessages, setAutoSpeakState] = useState<boolean>(() => isAutoSpeakMessages());
+  const voiceMutedRef = useRef(voiceMuted);
+  voiceMutedRef.current = voiceMuted;
+  const autoSpeakRef = useRef(autoSpeakMessages);
+  autoSpeakRef.current = autoSpeakMessages;
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
+  const [messageOpen, setMessageOpen] = useState(false);
+  const [quickMsg, setQuickMsg] = useState("");
+  const [quickMsgSending, setQuickMsgSending] = useState(false);
   const [routeSearchOpen, setRouteSearchOpen] = useState(false);
   const [avatarOpen, setAvatarOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
@@ -220,6 +238,7 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
     sender: string;
     color: VehicleColor;
     text: string;
+    autoSpoken?: boolean;
   } | null>(null);
   const [activeSos, setActiveSos] = useState<{
     senderName: string;
@@ -724,20 +743,31 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
           ]);
         }
       }
+      const shouldSpeak = autoSpeakRef.current && !voiceMutedRef.current;
+      if (shouldSpeak) {
+        speak(`${senderName}: ${msg.body}`, "convoy");
+      }
       setIncomingBanner({
         sender: senderName,
         color: sender?.color ?? "v1",
         text: msg.body,
+        autoSpoken: shouldSpeak,
       });
     } else if (msg.kind === "chat") {
+      soundFx.navChime();
       if (snap === "peek" || tab !== "chat") {
         setUnreadChat((c) => c + 1);
-        setIncomingBanner({
-          sender: senderName,
-          color: sender?.color ?? "v1",
-          text: msg.body,
-        });
       }
+      const shouldSpeak = autoSpeakRef.current && !voiceMutedRef.current;
+      if (shouldSpeak) {
+        speak(`${senderName} says: ${msg.body}`, "convoy");
+      }
+      setIncomingBanner({
+        sender: senderName,
+        color: sender?.color ?? "v1",
+        text: msg.body,
+        autoSpoken: shouldSpeak,
+      });
     }
   });
 
@@ -804,13 +834,39 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
   };
 
   const sendQuickAlert = async (label: string) => {
+    unlockVoice();
     try {
       await sendMessage(trip.id!, uid, "quick", label);
-      setToast(`Sent "${label}"`);
+      setToast(`Sent "${label}" to all phones`);
       setReportOpen(false);
     } catch (e) {
       setToast(e instanceof Error ? e.message : "Alert rate limited");
     }
+  };
+
+  const sendTypedMessage = async (text: string) => {
+    const clean = text.trim();
+    if (!clean || quickMsgSending) return;
+    unlockVoice();
+    setQuickMsgSending(true);
+    try {
+      await sendMessage(trip.id!, uid, "chat", clean);
+      setQuickMsg("");
+      setMessageOpen(false);
+      setToast("Message sent to all phones");
+    } catch (e) {
+      setToast(e instanceof Error ? e.message : "Could not send message");
+    } finally {
+      setQuickMsgSending(false);
+    }
+  };
+
+  const handleToggleAutoSpeak = () => {
+    unlockVoice();
+    const next = !autoSpeakMessages;
+    setAutoSpeakMessages(next);
+    setAutoSpeakState(next);
+    setToast(next ? "Auto-speak incoming messages ON" : "Auto-speak incoming messages OFF");
   };
 
   const triggerSos = async () => {
@@ -1195,6 +1251,7 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
           camera={camera}
           onCameraChange={setCamera}
           meId={uid}
+          showRecenter={false}
           qualityPref={qualityPref}
           onQualityDowngrade={() =>
             setToast("Switched to 2D vehicle icons for smoother frame rate")
@@ -1666,6 +1723,50 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
           </div>
         )}
 
+        {/* Quick Broadcast Message Drawer (type to display & auto-speak on all phones) */}
+        {messageOpen && (
+          <div className="pointer-events-auto rounded-[16px] bg-surface/95 backdrop-blur-md px-3.5 py-3 shadow-3 border border-outline space-y-2 animate-in fade-in slide-in-from-top-2 duration-150">
+            <div className="flex items-center justify-between">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-primary">
+                <Icon name="campaign" className="text-[15px]" />
+                <span>Broadcast message (auto-speaks on all phones)</span>
+              </span>
+              <button
+                type="button"
+                aria-label="Close message composer"
+                onClick={() => setMessageOpen(false)}
+                className="h-6 w-6 rounded-full flex items-center justify-center hover:bg-surface-variant cursor-pointer"
+              >
+                <Icon name="close" className="text-[16px]" />
+              </button>
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void sendTypedMessage(quickMsg);
+              }}
+              className="flex items-center gap-2"
+            >
+              <input
+                value={quickMsg}
+                onChange={(e) => setQuickMsg(e.target.value)}
+                placeholder="Type message for your convoy..."
+                autoFocus
+                className="flex-1 h-10 rounded-full bg-surface-dim border border-outline px-4 text-[13px] text-on-surface outline-none focus:border-primary"
+              />
+              <Button
+                type="submit"
+                disabled={!quickMsg.trim() || quickMsgSending}
+                loading={quickMsgSending}
+                className="h-10 px-4 text-[13px]"
+              >
+                <Icon name="send" className="text-[17px]" />
+                <span>Send</span>
+              </Button>
+            </form>
+          </div>
+        )}
+
         {/* Quick Alerts Drawer (opened from Report pill) */}
         {reportOpen && (
           <div className="pointer-events-auto rounded-[14px] bg-surface/95 backdrop-blur-sm px-3 py-2 shadow-2 border border-outline">
@@ -1692,6 +1793,11 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
               senderName={incomingBanner.sender}
               color={incomingBanner.color}
               text={incomingBanner.text}
+              autoSpoken={Boolean(incomingBanner.autoSpoken)}
+              onSpeakAgain={() => {
+                unlockVoice();
+                speak(`${incomingBanner.sender} says: ${incomingBanner.text}`, "convoy");
+              }}
               onDismiss={() => setIncomingBanner(null)}
             />
           </div>
@@ -1707,14 +1813,18 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
             : "hidden sm:[@media(orientation:landscape)_and_(max-height:560px)]:flex lg:flex lg:bottom-8 sm:[@media(orientation:landscape)_and_(max-height:560px)]:bottom-6",
         )}
       >
-        {/* Right-edge stack top: Compass, Search along route, Voice Mute, 3D Quality */}
+        {/* Right-edge stack top: Compass / Overview, Search along route, Voice Mute, 3D Quality */}
         <button
           type="button"
           aria-label={
-            camera === "overview" ? "Switch to 3D heading-up" : "Switch to north-up overview"
+            camera === "follow" ? "Switch to route overview" : "Re-centre to 3D navigation"
           }
-          onClick={() => setCamera((c) => (c === "overview" ? "follow" : "overview"))}
-          className="flex h-12 w-12 items-center justify-center rounded-full bg-black/80 text-white shadow-2 hover:bg-black cursor-pointer"
+          onClick={() => {
+            unlockVoice();
+            setCamera((c) => (c === "follow" ? "overview" : "follow"));
+          }}
+          className="flex h-12 w-12 items-center justify-center rounded-full bg-surface/95 text-on-surface border border-outline/70 shadow-2 hover:bg-surface-variant cursor-pointer"
+          title={camera === "follow" ? "Route overview" : "Re-centre"}
         >
           <span
             className="flex flex-col items-center justify-center transition-transform"
@@ -1726,10 +1836,28 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
             }}
           >
             <Icon
-              name={camera === "overview" ? "navigation" : "explore"}
-              className={cn("text-[22px]", camera === "follow" ? "text-[#F28B82]" : "text-white")}
+              name={camera === "follow" ? "explore" : "my_location"}
+              className={cn("text-[22px]", camera === "follow" ? "text-[#D93025]" : "text-primary")}
             />
           </span>
+        </button>
+
+        <button
+          type="button"
+          aria-label="Broadcast typed message to convoy"
+          onClick={() => {
+            setReportOpen(false);
+            setMessageOpen((o) => !o);
+          }}
+          className={cn(
+            "flex h-12 w-12 items-center justify-center rounded-full shadow-2 border cursor-pointer transition-colors",
+            messageOpen
+              ? "bg-primary text-on-primary border-primary"
+              : "bg-surface/95 text-on-surface border-outline/70 hover:bg-surface-variant",
+          )}
+          title="Type message to convoy"
+        >
+          <Icon name="chat" className="text-[21px]" />
         </button>
 
         <button
@@ -1803,16 +1931,45 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
         />
       </div>
 
-      {/* Bottom-Left Redesigned SOS Safety Control (kept clear of bottom attribution bar) */}
+      {/* Bottom-Left Google Maps Stack: Re-centre Pill + Live Speedometer + SOS */}
       <div
         className={cn(
-          "fixed left-3 sm:left-4 sm:[@media(orientation:landscape)_and_(max-height:560px)]:left-[336px] lg:left-[424px] z-[20] transition-all",
+          "fixed left-3 sm:left-4 sm:[@media(orientation:landscape)_and_(max-height:560px)]:left-[336px] lg:left-[424px] z-[20] flex flex-col items-start gap-2.5 transition-all",
           snap === "peek"
             ? "bottom-28 sm:[@media(orientation:landscape)_and_(max-height:560px)]:bottom-8 lg:bottom-10"
-            : "hidden sm:[@media(orientation:landscape)_and_(max-height:560px)]:block lg:block lg:bottom-10 sm:[@media(orientation:landscape)_and_(max-height:560px)]:bottom-8",
+            : "hidden sm:[@media(orientation:landscape)_and_(max-height:560px)]:flex lg:flex lg:bottom-10 sm:[@media(orientation:landscape)_and_(max-height:560px)]:bottom-8",
         )}
       >
-        <SosButton onTrigger={() => void triggerSos()} />
+        {camera !== "follow" && (
+          <button
+            type="button"
+            aria-label="Re-centre map to my vehicle"
+            onClick={() => {
+              unlockVoice();
+              setCamera("follow");
+            }}
+            className="inline-flex h-11 items-center gap-1.5 rounded-full bg-surface text-primary border border-outline/70 px-4 text-[13px] font-semibold shadow-2 hover:bg-surface-variant active:scale-[0.98] cursor-pointer animate-in fade-in slide-in-from-bottom-2 duration-150"
+          >
+            <Icon name="my_location" className="text-[19px]" />
+            <span>Re-centre</span>
+          </button>
+        )}
+
+        <div className="flex items-center gap-2">
+          <div
+            aria-label="Current speed"
+            className="flex h-12 min-w-[54px] flex-col items-center justify-center rounded-full bg-surface/95 border border-outline/70 px-3 shadow-2"
+          >
+            <span className="text-[15px] font-bold leading-none tabular-nums text-on-surface">
+              {activeFix?.speedMs != null ? Math.max(0, Math.round(activeFix.speedMs * 3.6)) : 0}
+            </span>
+            <span className="text-[9px] font-medium uppercase tracking-wide text-on-surface-muted mt-0.5">
+              km/h
+            </span>
+          </div>
+
+          <SosButton onTrigger={() => void triggerSos()} />
+        </div>
       </div>
 
       {/* BottomSheet (Mobile Google Maps Trip Bar in peek, expands to Convoy/Chat/Stops) + Side Panel (Desktop/Landscape) */}
@@ -1969,7 +2126,17 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
             messages={messages}
             members={members}
             myId={uid}
-            onSend={(text) => sendMessage(trip.id!, uid, "chat", text)}
+            autoSpeak={autoSpeakMessages}
+            onToggleAutoSpeak={handleToggleAutoSpeak}
+            onSpeakMessage={(text) => {
+              unlockVoice();
+              speak(text, "convoy");
+            }}
+            onSend={async (text) => {
+              unlockVoice();
+              await sendMessage(trip.id!, uid, "chat", text);
+              setToast("Message sent to all phones");
+            }}
             onNavigateCoords={(coords, senderName) =>
               void navigateToInApp([coords.lng, coords.lat], `${senderName} (SOS)`, true)
             }

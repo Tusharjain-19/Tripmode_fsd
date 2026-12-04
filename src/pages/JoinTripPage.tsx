@@ -1,14 +1,16 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { Layout } from "@/components/Layout";
 import { Badge, Button, Card, Icon, Input, RequireAuth } from "@/components/UI";
 import { DEFAULT_AVATAR, getAvatar, getColourName, type AvatarId } from "@/lib/avatars";
+import { lazyRetry } from "@/lib/lazy-retry";
 import { tripStore } from "@/lib/trip-store";
 import { invitePreview, joinTripRemote } from "@/lib/trip-sync";
 import { useTripStore } from "@/store/tripStore";
 
-const AvatarPicker = lazy(() =>
-  import("@/components/AvatarPicker").then((m) => ({ default: m.AvatarPicker })),
+const AvatarPicker = lazyRetry(
+  () => import("@/components/AvatarPicker").then((m) => ({ default: m.AvatarPicker })),
+  "avatar-picker-join",
 );
 
 type Preview = {

@@ -122,6 +122,7 @@ export function ConvoyMap({
   onCameraChange,
   meId,
   interactive = true,
+  showRecenter = true,
   qualityPref = "auto",
   onQualityDowngrade,
   className,
@@ -145,6 +146,7 @@ export function ConvoyMap({
   onCameraChange?: (next: CameraMode) => void;
   meId?: string;
   interactive?: boolean;
+  showRecenter?: boolean;
   qualityPref?: QualityPref;
   onQualityDowngrade?: () => void;
   className?: string;
@@ -357,6 +359,13 @@ export function ConvoyMap({
       attributionControl: false,
     });
 
+    // OpenFreeMap vector tiles reference some OSM POI icon names absent from its sprite sheet.
+    const emptySpritePixel = { width: 1, height: 1, data: new Uint8Array(4) };
+    m.setMissingStyleImageResolver((id) => {
+      if (!id || m.hasImage(id)) return;
+      m.addImage(id, emptySpritePixel);
+    });
+
     m.addControl(new maplibregl.AttributionControl({ compact: true }), "bottom-left");
 
     const ro =
@@ -384,9 +393,13 @@ export function ConvoyMap({
       }
     });
 
-    m.on("dragstart", () => {
-      onCameraChange?.("free");
-    });
+    const markFreeIfUserGesture = (e: { originalEvent?: unknown }) => {
+      if (e.originalEvent) onCameraChange?.("free");
+    };
+    m.on("dragstart", markFreeIfUserGesture);
+    m.on("zoomstart", markFreeIfUserGesture);
+    m.on("rotatestart", markFreeIfUserGesture);
+    m.on("pitchstart", markFreeIfUserGesture);
 
     const observer = new MutationObserver(() => {
       const darkNow = document.documentElement.classList.contains("dark");
@@ -405,8 +418,12 @@ export function ConvoyMap({
       observer.disconnect();
       layer2dRef.current?.dispose();
       layer2dRef.current = null;
-      if (layer3dRef.current && m.getLayer("vehicles-3d")) {
-        m.removeLayer("vehicles-3d");
+      try {
+        if (layer3dRef.current && m.getStyle() && m.getLayer("vehicles-3d")) {
+          m.removeLayer("vehicles-3d");
+        }
+      } catch {
+        // ignore teardown errors if style never finished loading
       }
       layer3dRef.current = null;
       stopMarkers.forEach((mk) => mk.remove());
@@ -598,16 +615,16 @@ export function ConvoyMap({
       const me = vehicles.find((v) => v.id === meId || v.isMe);
       if (me) {
         const speedKmh = me.speedKmh ?? 0;
-        const targetZoom = speedKmh >= 40 ? 15.5 : 17;
+        const targetZoom = speedKmh >= 60 ? 15.5 : speedKmh >= 25 ? 16.5 : 17.5;
         const containerH = containerRef.current?.clientHeight ?? 600;
         m.easeTo({
           center: [me.lng, me.lat],
           bearing: me.heading ?? 0,
-          pitch: mode === "live" ? 38 : 0,
+          pitch: mode === "live" ? 48 : 0,
           zoom: targetZoom,
           padding:
             mode === "live"
-              ? { top: Math.round(containerH * 0.34), bottom: 40, left: 0, right: 0 }
+              ? { top: Math.round(containerH * 0.36), bottom: 48, left: 0, right: 0 }
               : { top: 0, bottom: 0, left: 0, right: 0 },
           duration,
         });
@@ -779,15 +796,15 @@ export function ConvoyMap({
     <div className={cn("relative w-full h-full overflow-hidden bg-surface-variant", className)}>
       <div ref={containerRef} className="w-full h-full" />
 
-      {/* Re-centre Pill when user pans into free camera mode (NAV_3D.md §1.3) */}
-      {mode === "live" && camera === "free" && onCameraChange && (
+      {/* Re-centre Pill when user pans/zooms away from active camera mode */}
+      {showRecenter && mode === "live" && camera !== "follow" && onCameraChange && (
         <button
           type="button"
           aria-label="Re-centre map"
           onClick={() => onCameraChange("follow")}
-          className="absolute left-4 bottom-24 z-[20] inline-flex h-11 items-center gap-1.5 rounded-full bg-surface px-4 text-[13px] font-medium text-primary shadow-2 hover:bg-surface-variant cursor-pointer"
+          className="absolute left-4 bottom-24 z-[20] inline-flex h-11 items-center gap-1.5 rounded-full bg-surface border border-outline/70 px-4 text-[13px] font-semibold text-primary shadow-2 hover:bg-surface-variant cursor-pointer"
         >
-          <Icon name="navigation" className="text-[18px]" />
+          <Icon name="my_location" className="text-[18px]" />
           <span>Re-centre</span>
         </button>
       )}

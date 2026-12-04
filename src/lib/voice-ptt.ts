@@ -89,6 +89,17 @@ export function usePushToTalk({
     };
   }, []);
 
+  const stopTalking = useCallback(() => {
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    if (mediaRecorder.current && mediaRecorder.current.state === "recording") {
+      mediaRecorder.current.stop();
+    }
+    setIsRecording(false);
+  }, []);
+
   const startTalking = useCallback(async () => {
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
       return false;
@@ -145,7 +156,7 @@ export function usePushToTalk({
         setRecordingSeconds((prev) => {
           if (prev >= 15) {
             // Safety cap: max 15 seconds per voice transmission
-            void stopTalking();
+            stopTalking();
             return 15;
           }
           return prev + 1;
@@ -157,18 +168,7 @@ export function usePushToTalk({
       setHasPermission(false);
       return false;
     }
-  }, [onSendClip]);
-
-  const stopTalking = useCallback(() => {
-    if (timerRef.current) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-    if (mediaRecorder.current && mediaRecorder.current.state === "recording") {
-      mediaRecorder.current.stop();
-    }
-    setIsRecording(false);
-  }, []);
+  }, [onSendClip, stopTalking]);
 
   // Hardware Volume-Down Button PTT listener (bridged from Android native container)
   useEffect(() => {

@@ -7,9 +7,11 @@ const PRIORITY_RANK: Record<VoicePriority, number> = {
 };
 
 const MUTE_KEY = "tripmode.voiceMuted";
+const AUTO_SPEAK_KEY = "tripmode.autoSpeakMessages";
 
 let unlocked = false;
 let currentPriority: VoicePriority | null = null;
+let speakTimeout: ReturnType<typeof setTimeout> | null = null;
 const queue: Array<{ text: string; priority: VoicePriority }> = [];
 
 function canSpeak(): boolean {
@@ -18,6 +20,21 @@ function canSpeak(): boolean {
     "speechSynthesis" in window &&
     typeof SpeechSynthesisUtterance !== "undefined"
   );
+}
+
+export function isAutoSpeakMessages(): boolean {
+  if (typeof localStorage === "undefined") return true;
+  return localStorage.getItem(AUTO_SPEAK_KEY) !== "0";
+}
+
+export function setAutoSpeakMessages(enabled: boolean): void {
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(AUTO_SPEAK_KEY, enabled ? "1" : "0");
+    }
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export function isVoiceMuted(): boolean {
@@ -97,14 +114,25 @@ function pumpQueue(): void {
   utter.lang = voice?.lang || "en-IN";
   utter.rate = 1.0;
 
+  let finished = false;
   const done = () => {
+    if (finished) return;
+    finished = true;
+    if (speakTimeout) {
+      clearTimeout(speakTimeout);
+      speakTimeout = null;
+    }
     currentPriority = null;
     pumpQueue();
   };
   utter.onend = done;
   utter.onerror = done;
 
+  // Guard against Chrome's speechSynthesis occasionally hanging without firing onend
+  speakTimeout = setTimeout(done, 12_000);
+
   try {
+    if (window.speechSynthesis.paused) window.speechSynthesis.resume();
     window.speechSynthesis.speak(utter);
   } catch {
     done();
@@ -145,5 +173,9 @@ export function speak(text: string, priority: VoicePriority = "maneuver"): void 
 export function clearVoiceQueue(): void {
   queue.length = 0;
   currentPriority = null;
+  if (speakTimeout) {
+    clearTimeout(speakTimeout);
+    speakTimeout = null;
+  }
   if (canSpeak()) window.speechSynthesis.cancel();
 }

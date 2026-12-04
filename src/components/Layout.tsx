@@ -1,12 +1,14 @@
-import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { lazyRetry } from "@/lib/lazy-retry";
 import { useNetworkStatus } from "@/lib/network";
 import { cn } from "@/lib/utils";
 import { AnnouncementBar } from "./AnnouncementBar";
 import { Icon, Logo } from "./UI";
 
-const QrScannerModal = lazy(() =>
-  import("./QrScannerModal").then((m) => ({ default: m.QrScannerModal })),
+const QrScannerModal = lazyRetry(
+  () => import("./QrScannerModal").then((m) => ({ default: m.QrScannerModal })),
+  "qr-scanner-layout",
 );
 
 export function Layout({
@@ -58,7 +60,7 @@ export function Layout({
         </div>
       )}
 
-      <header className="sticky top-0 z-[40] bg-surface/95 backdrop-blur-sm border-b border-outline/60 pt-[env(safe-area-inset-top)]">
+      <header className="sticky top-0 z-[40] bg-surface/90 backdrop-blur-md border-b border-outline/70 pt-[env(safe-area-inset-top)]">
         <div
           className={cn(
             "mx-auto flex h-14 sm:h-16 items-center justify-between gap-2 px-3 sm:px-4",

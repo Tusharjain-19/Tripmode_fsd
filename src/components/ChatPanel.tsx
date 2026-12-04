@@ -10,12 +10,18 @@ export function ChatPanel({
   messages,
   members,
   myId,
+  autoSpeak = true,
+  onToggleAutoSpeak,
+  onSpeakMessage,
   onSend,
   onNavigateCoords,
 }: {
   messages: TripMessage[];
   members: Member[];
   myId: string;
+  autoSpeak?: boolean;
+  onToggleAutoSpeak?: () => void;
+  onSpeakMessage?: (text: string) => void;
   onSend: (text: string) => Promise<void>;
   onNavigateCoords?: (coords: { lat: number; lng: number }, senderName: string) => void;
 }) {
@@ -46,12 +52,34 @@ export function ChatPanel({
 
   return (
     <div className="flex flex-col h-full min-h-[260px]">
+      {onToggleAutoSpeak && (
+        <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-outline/70">
+          <span className="text-[12px] text-on-surface-muted flex items-center gap-1.5">
+            <Icon name="campaign" className="text-[16px] text-primary" />
+            <span>Broadcasts show &amp; speak on all phones</span>
+          </span>
+          <button
+            type="button"
+            onClick={onToggleAutoSpeak}
+            aria-pressed={autoSpeak}
+            className={cn(
+              "inline-flex items-center gap-1 h-7 px-2.5 rounded-full text-[11px] font-medium transition-colors cursor-pointer shrink-0",
+              autoSpeak
+                ? "bg-primary-container text-primary"
+                : "bg-surface-variant text-on-surface-muted",
+            )}
+          >
+            <Icon name={autoSpeak ? "volume_up" : "volume_off"} className="text-[14px]" />
+            <span>{autoSpeak ? "Auto-speak ON" : "Auto-speak OFF"}</span>
+          </button>
+        </div>
+      )}
       <div className="flex-1 overflow-y-auto space-y-2 pr-1">
         {messages.length === 0 ? (
           <div className="py-10 text-center space-y-2">
             <Icon name="chat" className="text-[48px] text-on-surface-muted/40 mx-auto block" />
             <p className="text-[13px] text-on-surface-muted">
-              No messages yet. Coordinate petrol stops, alerts, or check in with your convoy.
+              No messages yet. Type anything to show and speak aloud on every convoy phone.
             </p>
           </div>
         ) : (
@@ -90,7 +118,21 @@ export function ChatPanel({
                   ) : (
                     <span className="text-[10px] text-on-surface-muted">You</span>
                   )}
-                  <span className="text-[10px] text-on-surface-muted tabular-nums">{timeStr}</span>
+                  <div className="flex items-center gap-1">
+                    {onSpeakMessage && (
+                      <button
+                        type="button"
+                        aria-label="Speak message aloud"
+                        onClick={() => onSpeakMessage(`${mine ? "You" : sender} said: ${m.body}`)}
+                        className="h-5 w-5 rounded-full flex items-center justify-center text-on-surface-muted hover:text-primary hover:bg-surface-variant cursor-pointer"
+                      >
+                        <Icon name="volume_up" className="text-[13px]" />
+                      </button>
+                    )}
+                    <span className="text-[10px] text-on-surface-muted tabular-nums">
+                      {timeStr}
+                    </span>
+                  </div>
                 </div>
                 <div className="break-words">{m.body}</div>
                 {sosCoords && onNavigateCoords && (
@@ -129,7 +171,7 @@ export function ChatPanel({
         <input
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="Message convoy..."
+          placeholder="Type message to display & speak on all phones..."
           className="flex-1 h-11 rounded-full bg-surface-dim px-4 text-[14px] text-on-surface outline-none border border-outline focus:border-primary"
         />
         <Button type="submit" disabled={!text.trim() || sending} className="h-11 px-4">

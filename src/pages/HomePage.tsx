@@ -86,24 +86,33 @@ export function HomePage() {
       <div className="space-y-5">
         {/* Rejoin Banner */}
         {activeName && (
-          <Card className="bg-primary-container border border-primary/20 flex items-center justify-between gap-3">
+          <Card className="bg-primary-container border border-primary/25 flex items-center justify-between gap-3">
             <div className="min-w-0">
-              <div className="text-[12px] font-medium text-primary">Active convoy</div>
-              <div className="text-[16px] font-medium text-on-surface truncate">
-                You&apos;re in <span className="font-semibold">{activeName}</span> ·{" "}
-                {activeMeta?.status === "live" ? "Live" : "Lobby"}
+              <div className="inline-flex items-center gap-1.5 text-[12px] font-medium text-primary">
+                <span className="h-2 w-2 rounded-full bg-primary animate-pulse" />
+                <span>Active convoy · {activeMeta?.status === "live" ? "Live" : "Lobby"}</span>
+              </div>
+              <div className="text-[16px] font-medium text-on-surface truncate mt-0.5">
+                {activeName}
               </div>
             </div>
             <Link to={activeTarget} className="shrink-0">
-              <Button>Rejoin</Button>
+              <Button>
+                <span>Rejoin</span>
+                <Icon name="arrow_forward" className="text-[18px]" />
+              </Button>
             </Link>
           </Card>
         )}
 
         {/* Hero Card */}
-        <Card className="p-6 space-y-5">
-          <div className="space-y-2">
-            <h1 className="text-[32px] leading-10 font-medium tracking-tight text-on-surface">
+        <Card className="p-6 space-y-5 relative overflow-hidden">
+          <div className="space-y-2.5">
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-primary-container px-3 py-1 text-[12px] font-medium text-primary">
+              <Icon name="route" className="text-[15px]" />
+              <span>Real-time convoy navigation</span>
+            </div>
+            <h1 className="text-[30px] sm:text-[32px] leading-9 sm:leading-10 font-medium tracking-tight text-on-surface">
               Drive together, stay together
             </h1>
             <p className="text-[14px] leading-5 text-on-surface-muted">
@@ -186,7 +195,10 @@ export function HomePage() {
               text: "See live map, gaps & alerts",
             },
           ].map((item) => (
-            <Card key={item.num} className="p-4 flex sm:flex-col items-center sm:items-start gap-3">
+            <Card
+              key={item.num}
+              className="p-4 flex sm:flex-col items-center sm:items-start gap-3 hover:border-primary/40 transition-colors"
+            >
               <div className="flex h-10 w-10 items-center justify-center rounded-full bg-primary-container text-primary shrink-0">
                 <Icon name={item.icon} />
               </div>
@@ -217,8 +229,11 @@ export function HomePage() {
                     <div className="text-[15px] font-medium text-on-surface truncate">
                       {st.name}
                     </div>
-                    <div className="text-[12px] text-on-surface-muted tabular-nums">
-                      {st.date} · {st.distanceKm} km
+                    <div className="text-[12px] text-on-surface-muted truncate">
+                      {st.origin} → {st.destination}
+                    </div>
+                    <div className="text-[11px] text-on-surface-muted/80 tabular-nums mt-0.5">
+                      {st.date} · {st.distanceKm} km · {st.durationMin}m
                     </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
@@ -229,9 +244,10 @@ export function HomePage() {
                     </div>
                     <Link
                       to={`/create?dest=${encodeURIComponent(st.destination)}&origin=${encodeURIComponent(st.origin)}`}
-                      className="text-[13px] font-medium text-primary hover:underline ml-1"
+                      className="inline-flex items-center gap-1 rounded-full bg-primary-container px-3 py-1.5 text-[12px] font-medium text-primary hover:brightness-95 dark:hover:brightness-110 transition-all ml-1"
                     >
-                      Repeat
+                      <Icon name="replay" className="text-[14px]" />
+                      <span>Repeat</span>
                     </Link>
                   </div>
                 </li>
@@ -249,6 +265,16 @@ export function HomePage() {
             </div>
           )}
         </Card>
+        {/* Privacy reassurance + utility footer */}
+        <footer className="flex flex-wrap items-center justify-between gap-2 px-1 pt-1 text-[12px] text-on-surface-muted">
+          <span className="inline-flex items-center gap-1.5">
+            <Icon name="verified_user" className="text-[15px] text-formation" />
+            <span>GPS is active only during live trips and purged when ended.</span>
+          </span>
+          <Link to="/admin" className="hover:text-primary transition-colors">
+            Admin
+          </Link>
+        </footer>
       </div>
     </Layout>
   );

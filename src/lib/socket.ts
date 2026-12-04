@@ -1,6 +1,6 @@
 import { io, type Socket } from "socket.io-client";
 import { useTripStore } from "@/store/tripStore";
-import { getApiBase, getAuthToken } from "./api";
+import { getApiBase, getAuthToken, setAuthToken } from "./api";
 
 let socket: Socket | null = null;
 const roomRefs = new Map<string, number>();
@@ -10,8 +10,8 @@ export function getSocket(): Socket {
   if (!socket) {
     socket = io(getApiBase() || window.location.origin, {
       auth: { token },
-      autoConnect: true,
-      transports: ["websocket", "polling"],
+      autoConnect: Boolean(token),
+      transports: ["polling", "websocket"],
     });
 
     socket.on("connect", () => {
@@ -29,17 +29,29 @@ export function getSocket(): Socket {
     socket.on("disconnect", () => {
       useTripStore.getState().setConnectionState(navigator.onLine ? "reconnecting" : "offline");
     });
+
+    socket.on("connect_error", (err) => {
+      useTripStore.getState().setConnectionState("reconnecting");
+      if (err.message === "UNAUTHORIZED") {
+        setAuthToken(null);
+        socket?.disconnect();
+      }
+    });
   } else {
     socket.auth = { token };
-    if (!socket.connected) socket.connect();
+    if (token && !socket.connected) socket.connect();
   }
   return socket;
 }
 
 export function reconnectSocket(): void {
   if (socket) {
-    socket.auth = { token: getAuthToken() };
-    socket.disconnect().connect();
+    const token = getAuthToken();
+    socket.auth = { token };
+    socket.disconnect();
+    if (token) {
+      socket.connect();
+    }
   }
 }
 

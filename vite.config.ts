@@ -28,7 +28,7 @@ export default defineConfig({
     ],
   },
   server: {
-    host: "0.0.0.0",
+    host: "::",
     port: 5173,
     strictPort: true,
     allowedHosts: [".trycloudflare.com"],
@@ -39,6 +39,7 @@ export default defineConfig({
       },
       "/socket.io": {
         target: "http://localhost:5000",
+        changeOrigin: true,
         ws: true,
       },
     },
@@ -47,5 +48,6 @@ export default defineConfig({
     target: "es2022",
     cssMinify: true,
     reportCompressedSize: false,
+    chunkSizeWarningLimit: 1200,
   },
 });

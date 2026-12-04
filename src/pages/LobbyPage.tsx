@@ -38,6 +38,8 @@ function LobbyInner({ session }: { session: Session }) {
   const routes = useRoutes();
   const members = useMembers(trip?.id);
   const [qrOpen, setQrOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [starting, setStarting] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const tripStatus = useTripStatus(trip?.id, (newHostId, hostName) => {
     setToast(
@@ -49,7 +51,7 @@ function LobbyInner({ session }: { session: Session }) {
 
   // Pre-warm LiveTripPage chunk in background while drivers wait in Lobby
   useEffect(() => {
-    const t = setTimeout(() => void import("./LiveTripPage"), 350);
+    const t = setTimeout(() => void import("./LiveTripPage").catch(() => undefined), 350);
     return () => clearTimeout(t);
   }, []);
   const isHost = trip?.hostId === uid;
@@ -126,7 +128,9 @@ function LobbyInner({ session }: { session: Session }) {
   const copyCode = async () => {
     try {
       await navigator.clipboard.writeText(inviteUrl);
+      setCopied(true);
       setToast("Invite link copied");
+      setTimeout(() => setCopied(false), 2000);
     } catch {
       setToast("Copy failed");
     }
@@ -149,13 +153,20 @@ function LobbyInner({ session }: { session: Session }) {
   };
 
   const startConvoy = async () => {
-    tripStore.updateMe({ ready: true });
-    if (trip.id) {
-      await updateMemberRemote(trip.id, uid, { ready: true });
-      await updateTripRemote(trip.id, { status: "live" });
+    setStarting(true);
+    try {
+      tripStore.updateMe({ ready: true });
+      if (trip.id) {
+        await updateMemberRemote(trip.id, uid, { ready: true });
+        await updateTripRemote(trip.id, { status: "live" });
+      }
+      setActiveStatus("live");
+      navigate("/trip");
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : "Could not start convoy. Please retry.");
+    } finally {
+      setStarting(false);
     }
-    setActiveStatus("live");
-    navigate("/trip");
   };
 
   return (
@@ -163,14 +174,16 @@ function LobbyInner({ session }: { session: Session }) {
       <div className="space-y-4">
         {/* Invite Card */}
         <Card className="space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-3 rounded-[12px] bg-surface-dim border border-outline/60 px-4 py-3">
             <div>
-              <div className="text-[12px] text-on-surface-muted">Invite code</div>
+              <div className="text-[11px] font-medium uppercase tracking-wider text-on-surface-muted">
+                Invite code
+              </div>
               <div className="font-mono text-[28px] leading-9 font-medium tracking-[0.2em] text-primary">
                 {trip.inviteCode}
               </div>
             </div>
-            <Button variant="tonal" onClick={() => setQrOpen(true)} className="px-4">
+            <Button variant="tonal" onClick={() => setQrOpen(true)} className="px-4 shrink-0">
               <Icon name="qr_code_2" />
               QR
             </Button>
@@ -178,8 +191,8 @@ function LobbyInner({ session }: { session: Session }) {
 
           <div className="grid grid-cols-2 gap-2">
             <Button variant="outlined" onClick={copyCode} className="w-full">
-              <Icon name="content_copy" />
-              Copy link
+              <Icon name={copied ? "check" : "content_copy"} />
+              {copied ? "Copied!" : "Copy link"}
             </Button>
             <Button variant="tonal" onClick={shareInvite} className="w-full">
               <Icon name="share" />
@@ -247,11 +260,21 @@ function LobbyInner({ session }: { session: Session }) {
 
         {/* Members List */}
         <Card className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-[16px] font-medium">Convoy members ({approved.length})</h2>
-            <span className="text-[12px] text-on-surface-muted tabular-nums">
-              {readyCount}/{approved.length} ready
-            </span>
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <h2 className="text-[16px] font-medium">Convoy members ({approved.length})</h2>
+              <span className="text-[12px] text-on-surface-muted tabular-nums">
+                {readyCount}/{approved.length} ready
+              </span>
+            </div>
+            {approved.length > 0 && (
+              <div className="h-1.5 w-full rounded-full bg-surface-variant overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-formation transition-all duration-300"
+                  style={{ width: `${Math.round((readyCount / approved.length) * 100)}%` }}
+                />
+              </div>
+            )}
           </div>
           <ul className="divide-y divide-outline">
             {approved.map((m) => (
@@ -260,10 +283,15 @@ function LobbyInner({ session }: { session: Session }) {
                   letter={m.letter}
                   color={m.color}
                   type={m.vehicleType}
-                  name={`${m.displayName}${m.userId === trip.hostId ? " (Host)" : ""}`}
+                  name={m.displayName}
                   vehicleLabel={m.vehicleLabel}
                 />
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {m.userId === trip.hostId && (
+                    <span className="inline-flex items-center h-6 px-2 rounded-full text-[11px] font-medium bg-primary-container text-primary">
+                      Host
+                    </span>
+                  )}
                   <span
                     className={
                       m.ready
@@ -292,7 +320,7 @@ function LobbyInner({ session }: { session: Session }) {
         {/* Footer Actions */}
         <div className="space-y-2 pt-2">
           {isHost ? (
-            <Button onClick={startConvoy} className="w-full">
+            <Button onClick={startConvoy} loading={starting} className="w-full">
               <Icon name="navigation" />
               Start Convoy Navigation ({readyCount}/{approved.length} ready)
             </Button>

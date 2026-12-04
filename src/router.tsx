@@ -1,25 +1,37 @@
-import { lazy, Suspense, type ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 import { createBrowserRouter, Outlet, type RouteObject } from "react-router-dom";
 import { LoadingScreen } from "./components/UI";
+import { lazyRetry } from "./lib/lazy-retry";
 import { HomePage } from "./pages/HomePage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 
-const CreateTripPage = lazy(() =>
-  import("./pages/CreateTripPage").then((m) => ({ default: m.CreateTripPage })),
+const CreateTripPage = lazyRetry(
+  () => import("./pages/CreateTripPage").then((m) => ({ default: m.CreateTripPage })),
+  "create",
 );
-const JoinTripPage = lazy(() =>
-  import("./pages/JoinTripPage").then((m) => ({ default: m.JoinTripPage })),
+const JoinTripPage = lazyRetry(
+  () => import("./pages/JoinTripPage").then((m) => ({ default: m.JoinTripPage })),
+  "join",
 );
-const LobbyPage = lazy(() => import("./pages/LobbyPage").then((m) => ({ default: m.LobbyPage })));
-const LiveTripPage = lazy(() =>
-  import("./pages/LiveTripPage").then((m) => ({ default: m.LiveTripPage })),
+const LobbyPage = lazyRetry(
+  () => import("./pages/LobbyPage").then((m) => ({ default: m.LobbyPage })),
+  "lobby",
 );
-const SummaryPage = lazy(() =>
-  import("./pages/SummaryPage").then((m) => ({ default: m.SummaryPage })),
+const LiveTripPage = lazyRetry(
+  () => import("./pages/LiveTripPage").then((m) => ({ default: m.LiveTripPage })),
+  "trip",
 );
-const AdminPage = lazy(() => import("./pages/AdminPage").then((m) => ({ default: m.AdminPage })));
-const DevShowcasePage = lazy(() =>
-  import("./pages/DevShowcasePage").then((m) => ({ default: m.DevShowcasePage })),
+const SummaryPage = lazyRetry(
+  () => import("./pages/SummaryPage").then((m) => ({ default: m.SummaryPage })),
+  "summary",
+);
+const AdminPage = lazyRetry(
+  () => import("./pages/AdminPage").then((m) => ({ default: m.AdminPage })),
+  "admin",
+);
+const DevShowcasePage = lazyRetry(
+  () => import("./pages/DevShowcasePage").then((m) => ({ default: m.DevShowcasePage })),
+  "dev",
 );
 
 function Lazy({ children }: { children: ReactNode }) {

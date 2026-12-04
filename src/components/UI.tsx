@@ -76,11 +76,11 @@ export function Button({
   loading?: boolean;
 }) {
   const styles: Record<ButtonVariant, string> = {
-    filled: "bg-primary text-on-primary hover:bg-primary-hover shadow-1",
-    tonal: "bg-primary-container text-primary hover:opacity-90",
+    filled: "bg-primary text-on-primary hover:bg-primary-hover shadow-1 hover:shadow-2",
+    tonal: "bg-primary-container text-primary hover:brightness-95 dark:hover:brightness-110",
     outlined: "border border-outline bg-transparent text-primary hover:bg-primary/5",
     text: "bg-transparent text-primary hover:bg-primary/8 px-3",
-    danger: "bg-[#D93025] text-white hover:bg-[#B3261E] shadow-1",
+    danger: "bg-[#D93025] text-white hover:bg-[#B3261E] shadow-1 hover:shadow-2",
   };
 
   return (
@@ -122,7 +122,14 @@ export function Button({
 
 export function Card({ className, children }: { className?: string; children: ReactNode }) {
   return (
-    <div className={cn("rounded-[12px] bg-surface p-4 sm:p-5 shadow-1", className)}>{children}</div>
+    <div
+      className={cn(
+        "rounded-[12px] bg-surface border border-outline/60 p-4 sm:p-5 shadow-1",
+        className,
+      )}
+    >
+      {children}
+    </div>
   );
 }
 
@@ -393,7 +400,7 @@ export function Modal({
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-scrim p-4"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-scrim backdrop-blur-[2px] p-4 animate-in fade-in duration-150"
       onClick={onClose}
     >
       <div
@@ -403,9 +410,21 @@ export function Modal({
         aria-label={title}
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[400px] rounded-[16px] bg-surface p-6 shadow-3 outline-none space-y-4"
+        className="w-full max-w-[420px] rounded-[16px] bg-surface border border-outline/60 p-6 shadow-3 outline-none space-y-4 animate-in zoom-in-95 fade-in duration-150"
       >
-        <h2 className="text-[22px] leading-7 font-medium text-on-surface">{title}</h2>
+        <div className="flex items-start justify-between gap-3">
+          <h2 className="text-[20px] sm:text-[22px] leading-7 font-medium text-on-surface">
+            {title}
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close dialog"
+            className="-mr-2 -mt-1 flex h-9 w-9 items-center justify-center rounded-full text-on-surface-muted hover:bg-surface-variant transition-colors cursor-pointer shrink-0"
+          >
+            <Icon name="close" className="text-[20px]" />
+          </button>
+        </div>
         <div className="text-[14px] leading-5 text-on-surface-muted">{children}</div>
         {actions && <div className="flex items-center justify-end gap-2 pt-2">{actions}</div>}
       </div>
@@ -426,9 +445,10 @@ export function Toast({ message, onClose }: { message: string | null; onClose?: 
     <div
       role="status"
       aria-live="polite"
-      className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[50] max-w-[calc(100vw-32px)] rounded-[8px] bg-[#323232] px-4 py-3 text-[14px] text-white shadow-2"
+      className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[50] max-w-[calc(100vw-32px)] rounded-full bg-[#202124] dark:bg-[#303134] border border-white/10 px-4 py-2.5 text-[13px] font-medium text-white shadow-3 flex items-center gap-2 animate-in fade-in slide-in-from-bottom-2 duration-150"
     >
-      {message}
+      <Icon name="info" className="text-[17px] text-[#8AB4F8]" />
+      <span>{message}</span>
     </div>
   );
 }
