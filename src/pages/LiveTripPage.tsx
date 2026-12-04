@@ -1,0 +1,2133 @@
+import { QRCodeSVG } from "qrcode.react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { BottomSheet, type SheetSnap } from "@/components/BottomSheet";
+import { ChatPanel } from "@/components/ChatPanel";
+import {
+  ConvoyMap,
+  type AlternativeCallout,
+  type AlternativePath,
+  type CameraMode,
+  type MapPoi,
+  type QualityPref,
+  type SosMarker,
+  type VehicleMarker,
+} from "@/components/ConvoyMap";
+import { ConvoyRail, type RailVehicle } from "@/components/ConvoyRail";
+import { Layout } from "@/components/Layout";
+import { PttButton } from "@/components/PttButton";
+import { IncomingAlertBanner, QuickAlertsRow } from "@/components/QuickAlerts";
+import { SosButton, SosOverlay, SosPinnedBanner } from "@/components/SosControls";
+import { StopsPanel } from "@/components/StopsPanel";
+import {
+  Button,
+  Card,
+  Icon,
+  Modal,
+  RequireAuth,
+  Toast,
+  VEHICLE_HEX,
+  VehicleChip,
+  type ConvoyStatus,
+} from "@/components/UI";
+import { apiFetch } from "@/lib/api";
+import { DEFAULT_AVATAR, type AvatarId } from "@/lib/avatars";
+import { projectAlongKm, stepTurfDemo, useWakeLock } from "@/lib/demo-nav";
+import { matchOfflinePlaces, searchPlaces, useRoutes, type LngLat, type Place } from "@/lib/geo";
+import { fetchGuidance, formatDistance, haversineM } from "@/lib/nav";
+import { NavigationEngine, type NavInputLeg, type NavState } from "@/lib/navigation";
+import { CATEGORIES, searchNearby, type NearbyPlace, type PlaceCategory } from "@/lib/places";
+import { formatSosPacket, parseSosCoords } from "@/lib/sos";
+import { soundFx } from "@/lib/sound";
+import {
+  buildTrafficFeatures,
+  evaluateAlternatives,
+  extractCoords,
+  type TrafficOverlayMode,
+  type TrafficSpan,
+} from "@/lib/traffic";
+import { tripStore, useTrip, type VehicleColor } from "@/lib/trip-store";
+import {
+  confirmStopRemote,
+  createStopRemote,
+  dismissStopRemote,
+  emitAvatarChange,
+  endTripRemote,
+  leaveTripRemote,
+  removeMemberRemote,
+  sendMessage,
+  setMemberApproval,
+  suggestStopsRemote,
+  useMembers,
+  useMessages,
+  usePositions,
+  usePublishPosition,
+  useRestoreTrip,
+  useStops,
+  useTripStatus,
+  type Member,
+} from "@/lib/trip-sync";
+import { bearingDeg, useGeolocation } from "@/lib/use-geolocation";
+import { cn } from "@/lib/utils";
+import { isVoiceMuted, speak, toggleVoiceMuted, unlockVoice } from "@/lib/voice";
+import { playVoiceClip, usePushToTalk, useVoiceBroadcast } from "@/lib/voice-ptt";
+import { useTripStore } from "@/store/tripStore";
+
+const QrScannerModal = lazy(() =>
+  import("@/components/QrScannerModal").then((m) => ({ default: m.QrScannerModal })),
+);
+
+const AvatarPicker = lazy(() =>
+  import("@/components/AvatarPicker").then((m) => ({ default: m.AvatarPicker })),
+);
+
+function routeTangentHeading(coords: LngLat[], lng: number, lat: number): number | null {
+  if (coords.length < 2) return null;
+  let bestIdx = 0;
+  let bestDist = Infinity;
+  for (let i = 0; i < coords.length; i += 1) {
+    const pt = coords[i]!;
+    const dx = pt[0] - lng;
+    const dy = pt[1] - lat;
+    const d2 = dx * dx + dy * dy;
+    if (d2 < bestDist) {
+      bestDist = d2;
+      bestIdx = i;
+    }
+  }
+  const a = bestIdx < coords.length - 1 ? coords[bestIdx]! : coords[bestIdx - 1]!;
+  const b = bestIdx < coords.length - 1 ? coords[bestIdx + 1]! : coords[bestIdx]!;
+  return Math.round(bearingDeg(a[0], a[1], b[0], b[1]));
+}
+
+type GeoRoutePayload = {
+  geometry: LngLat[] | { type?: string; coordinates?: number[][] };
+  distanceKm: number;
+  durationMin: number;
+  hasTolls?: boolean;
+  traffic?: TrafficSpan[];
+  legs?: NavInputLeg[];
+};
+
+function fmtTimeRemaining(seconds: number): string {
+  const mins = Math.max(1, Math.round(seconds / 60));
+  if (mins < 60) return `${mins} min`;
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return m === 0 ? `${h} hr` : `${h} hr ${m} min`;
+}
+
+function fmtArrivalClock(eta: Date): string {
+  return eta.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
+export function LiveTripPage() {
+  return <RequireAuth>{(session) => <LiveTripGate uid={session.user.id} />}</RequireAuth>;
+}
+
+function LiveTripGate({ uid }: { uid: string }) {
+  useRestoreTrip(true);
+  const trip = useTrip((s) => s.trip);
+  const members = useMembers(trip?.id);
+  const mine = members.find((m) => m.userId === uid);
+  const isHost = trip?.hostId === uid;
+
+  if (!trip?.id || (!mine && !isHost)) {
+    return (
+      <Layout title="Live Convoy" back="/">
+        <Card className="p-6 text-center space-y-4">
+          <Icon name="location_off" className="text-[48px] text-on-surface-muted mx-auto block" />
+          <h2 className="text-[22px] font-medium">No active convoy</h2>
+          <p className="text-[14px] text-on-surface-muted">
+            Create or join a convoy before opening live navigation.
+          </p>
+          <div className="flex justify-center gap-3">
+            <Link to="/create">
+              <Button>Start Convoy</Button>
+            </Link>
+            <Link to="/">
+              <Button variant="tonal">Home</Button>
+            </Link>
+          </div>
+        </Card>
+      </Layout>
+    );
+  }
+
+  const meState = tripStore.get().me;
+  const fallbackMe: Member = mine ?? {
+    userId: uid,
+    letter: "A",
+    displayName: meState.displayName || "Host",
+    vehicleLabel: meState.vehicleLabel || "Lead Car",
+    vehicleType: meState.vehicleType,
+    color: meState.color,
+    avatar: meState.avatar ?? {
+      id: DEFAULT_AVATAR.avatarId,
+      colour: VEHICLE_HEX[meState.color] ?? DEFAULT_AVATAR.colour,
+    },
+    role: "driver",
+    ready: true,
+    approved: true,
+  };
+
+  return <LiveTrip uid={uid} members={members.length ? members : [fallbackMe]} mine={fallbackMe} />;
+}
+
+function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine: Member }) {
+  const routes = useRoutes();
+  const trip = useTrip((s) => s.trip)!;
+  const navigate = useNavigate();
+  const isHost = trip.hostId === uid;
+  const baseRoute = routes[trip.routeIndex] ?? routes[0]!;
+  const thresholdKm = trip.thresholdKm;
+
+  const mode = useTripStore((s) => s.mode);
+  const setMode = useTripStore((s) => s.setMode);
+  const demoSpeedKmh = useTripStore((s) => s.demoSpeedKmh);
+  const setDemoSpeedKmh = useTripStore((s) => s.setDemoSpeedKmh);
+  const connState = useTripStore((s) => s.connectionState);
+  const setStoreSummary = useTripStore((s) => s.setSummary);
+  const setActiveStatus = useTripStore((s) => s.setActiveStatus);
+  const clearActive = useTripStore((s) => s.clearActive);
+
+  useWakeLock(true);
+
+  const [snap, setSnap] = useState<SheetSnap>("peek");
+  const [tab, setTab] = useState<"convoy" | "chat" | "stops">("convoy");
+  const [camera, setCamera] = useState<CameraMode>("follow");
+  const [qualityPref, setQualityPref] = useState<QualityPref>(() => {
+    try {
+      const saved = localStorage.getItem("tripmode.3dQuality");
+      if (saved === "auto" || saved === "on" || saved === "off") return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return "auto";
+  });
+  const [voiceMuted, setVoiceMutedState] = useState<boolean>(() => isVoiceMuted());
+
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [routeSearchOpen, setRouteSearchOpen] = useState(false);
+  const [avatarOpen, setAvatarOpen] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [scanOpen, setScanOpen] = useState(false);
+  const [endConfirmOpen, setEndConfirmOpen] = useState(false);
+  const [isRerouting, setIsRerouting] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const [incomingBanner, setIncomingBanner] = useState<{
+    sender: string;
+    color: VehicleColor;
+    text: string;
+  } | null>(null);
+  const [activeSos, setActiveSos] = useState<{
+    senderName: string;
+    body: string;
+    coords: { lat: number; lng: number } | null;
+  } | null>(null);
+  const [pinnedSos, setPinnedSos] = useState<{
+    senderName: string;
+    body: string;
+    coords: { lat: number; lng: number } | null;
+  } | null>(null);
+  const [diversionTarget, setDiversionTarget] = useState<{
+    label: string;
+    isSos?: boolean;
+  } | null>(null);
+  const [focusTarget, setFocusTarget] = useState<{
+    lng: number;
+    lat: number;
+    key: number;
+  } | null>(null);
+  const [unreadChat, setUnreadChat] = useState(0);
+
+  const [activeCategory, setActiveCategory] = useState<PlaceCategory | null>(null);
+  const [nearbyPois, setNearbyPois] = useState<NearbyPlace[]>([]);
+  const [poiLoading, setPoiLoading] = useState(false);
+  const [selectedPoi, setSelectedPoi] = useState<NearbyPlace | null>(null);
+  const [placeQuery, setPlaceQuery] = useState("");
+  const [placeHits, setPlaceHits] = useState<Place[]>([]);
+  const [placeSearching, setPlaceSearching] = useState(false);
+
+  const [trafficMode, setTrafficMode] = useState<TrafficOverlayMode>("full");
+  const [simulatedJam, setSimulatedJam] = useState(false);
+  const [routeFitTrigger, setRouteFitTrigger] = useState(0);
+  const [dismissedSwitchIdx, setDismissedSwitchIdx] = useState<number | null>(null);
+  const [jamLocations, setJamLocations] = useState<Array<{ lng: number; lat: number }>>([]);
+
+  const [activeCoords, setActiveCoords] = useState<LngLat[]>(baseRoute.coords);
+  const [activeSpans, setActiveSpans] = useState<TrafficSpan[] | undefined>(undefined);
+  const [altRoutes, setAltRoutes] = useState<GeoRoutePayload[]>([]);
+  const [selectedAltIdx, setSelectedAltIdx] = useState(0);
+  const [navState, setNavState] = useState<NavState | null>(null);
+
+  const navEngineRef = useRef<NavigationEngine | null>(null);
+  const lastRerouteAtRef = useRef(0);
+  const initialGpsRouteRef = useRef(false);
+  const lastSpokenSepRef = useRef<Record<string, number>>({});
+  const startTimeRef = useRef(Date.now());
+  const longestGapKmRef = useRef(0);
+  const audioUnlockedRef = useRef(false);
+
+  const [demoState, setDemoState] = useState(() => ({
+    alongKm: 0,
+    lng: baseRoute.coords[0]?.[0] ?? 75.7873,
+    lat: baseRoute.coords[0]?.[1] ?? 26.9124,
+    heading: 0,
+  }));
+
+  const totalKm = useMemo(() => Math.max(1, baseRoute.km), [baseRoute.km]);
+
+  // Keep activeCoords aligned if route corridor updates before reroute
+  useEffect(() => {
+    setActiveCoords(baseRoute.coords);
+    if (!navEngineRef.current) {
+      navEngineRef.current = new NavigationEngine({
+        geometry: baseRoute.coords,
+        distanceKm: baseRoute.km,
+        destinationName: trip.destination,
+      });
+    }
+  }, [baseRoute.coords, baseRoute.km, trip.destination]);
+
+  // Fetch detailed TBT steps + alternative routes on mount (backend /api/geo/route -> OSRM fallback)
+  useEffect(() => {
+    const start = baseRoute.coords[0];
+    const end = baseRoute.coords[baseRoute.coords.length - 1];
+    if (!start || !end) return;
+
+    let cancelled = false;
+    const wps = (trip.waypoints ?? []).map((w) => [w.lng, w.lat] as LngLat);
+
+    const loadDetailedGuidance = async () => {
+      try {
+        const qs = new URLSearchParams();
+        if (wps.length > 0) {
+          qs.set("waypoints", [start, ...wps, end].map((p) => `${p[0]},${p[1]}`).join(";"));
+        } else {
+          qs.set("from", `${start[0]},${start[1]}`);
+          qs.set("to", `${end[0]},${end[1]}`);
+        }
+        const list = await apiFetch<GeoRoutePayload[]>(`/api/geo/route?${qs}`);
+        const firstCoords = extractCoords(list?.[0]?.geometry);
+        if (!cancelled && Array.isArray(list) && list.length > 0 && firstCoords.length > 1) {
+          setAltRoutes(list);
+          setSelectedAltIdx(0);
+          setActiveCoords(firstCoords);
+          setActiveSpans(list[0]!.traffic);
+          navEngineRef.current = new NavigationEngine({
+            ...list[0]!,
+            geometry: firstCoords,
+            destinationName: trip.destination,
+          });
+          return;
+        }
+      } catch {
+        // Fallback to client OSRM steps helper
+      }
+
+      try {
+        const g = await fetchGuidance(start, end, wps);
+        if (!cancelled && g.geometry.length > 1) {
+          setActiveCoords(g.geometry);
+          setActiveSpans(undefined);
+          navEngineRef.current = new NavigationEngine({
+            geometry: g.geometry,
+            distanceM: g.distanceM,
+            durationS: g.durationS,
+            legs: g.legs,
+            destinationName: trip.destination,
+          });
+        }
+      } catch {
+        // Keep base route engine if offline
+      }
+    };
+
+    void loadDetailedGuidance();
+    return () => {
+      cancelled = true;
+    };
+  }, [baseRoute.coords, trip.destination, trip.waypoints]);
+
+  // Unlock sound effects and Web Speech API on first tap
+  useEffect(() => {
+    const unlock = () => {
+      if (audioUnlockedRef.current) return;
+      audioUnlockedRef.current = true;
+      soundFx.navChime();
+      unlockVoice();
+    };
+    window.addEventListener("pointerdown", unlock, { once: true });
+    return () => window.removeEventListener("pointerdown", unlock);
+  }, []);
+
+  // Real GPS watcher
+  const gps = useGeolocation();
+  const requestGps = gps.request;
+  const stopGps = gps.stop;
+  useEffect(() => {
+    if (mode !== "gps") return;
+    requestGps();
+    return () => stopGps();
+  }, [mode, requestGps, stopGps]);
+
+  // @turf/along Demo simulator
+  useEffect(() => {
+    if (mode !== "demo") return;
+    const id = setInterval(() => {
+      setDemoState((prev) => {
+        const noise = 1 + (Math.random() - 0.5) * 0.1;
+        const next = stepTurfDemo(activeCoords, prev.alongKm, demoSpeedKmh * noise, 2);
+        return { alongKm: next.alongKm, lng: next.lng, lat: next.lat, heading: next.heading };
+      });
+    }, 2000);
+    return () => clearInterval(id);
+  }, [mode, activeCoords, demoSpeedKmh]);
+
+  const activeFix = useMemo(() => {
+    if (mode === "demo") {
+      return {
+        lng: demoState.lng,
+        lat: demoState.lat,
+        speedMs: demoSpeedKmh / 3.6,
+        heading: demoState.heading,
+        accuracyM: 8,
+      };
+    }
+    const candidate = gps.fix ?? (gps.rawFix && gps.rawFix.accuracyM <= 5000 ? gps.rawFix : null);
+    if (!candidate) return null;
+    const effectiveHeading =
+      candidate.heading ?? ((candidate.speedMs ?? 0) < 1 ? gps.compassHeading : null);
+    return {
+      ...candidate,
+      heading: effectiveHeading,
+      accuracyM: Math.min(5000, Math.max(1, Math.round(candidate.accuracyM))),
+    };
+  }, [mode, demoState, demoSpeedKmh, gps.fix, gps.rawFix, gps.compassHeading]);
+
+  // Reroute from live position (computes fresh path + Similar ETA alternatives via /api/geo/route -> reroute -> OSRM)
+  const triggerReroute = useCallback(
+    async (origin: LngLat, force = false) => {
+      const dest = baseRoute.coords[baseRoute.coords.length - 1];
+      if (!dest) return;
+      const now = Date.now();
+      if (!force && now - lastRerouteAtRef.current < 30_000) return;
+      lastRerouteAtRef.current = now;
+      setIsRerouting(true);
+      try {
+        try {
+          const qs = new URLSearchParams({
+            from: `${origin[0]},${origin[1]}`,
+            to: `${dest[0]},${dest[1]}`,
+          });
+          const altList = await apiFetch<GeoRoutePayload[]>(`/api/geo/route?${qs}`).catch(() => []);
+          const firstAlt = altList?.[0];
+          const firstAltCoords = extractCoords(firstAlt?.geometry);
+          if (firstAlt && firstAltCoords.length > 1) {
+            setAltRoutes(altList);
+            setSelectedAltIdx(0);
+            setActiveCoords(firstAltCoords);
+            setActiveSpans(firstAlt.traffic);
+            navEngineRef.current = new NavigationEngine({
+              ...firstAlt,
+              geometry: firstAltCoords,
+              destinationName: trip.destination,
+            });
+            if (mode === "demo") {
+              setDemoState((prev) => ({ ...prev, alongKm: 0 }));
+            }
+            speak("Route updated", "maneuver");
+            setToast("Updated route from your current location");
+            return;
+          }
+
+          const nextRoute = await apiFetch<GeoRoutePayload>(`/api/geo/reroute?${qs}`);
+          const rerouteCoords = extractCoords(nextRoute?.geometry);
+          if (nextRoute && rerouteCoords.length > 1) {
+            setActiveCoords(rerouteCoords);
+            setActiveSpans(nextRoute.traffic);
+            navEngineRef.current = new NavigationEngine({
+              ...nextRoute,
+              geometry: rerouteCoords,
+              destinationName: trip.destination,
+            });
+            if (mode === "demo") {
+              setDemoState((prev) => ({ ...prev, alongKm: 0 }));
+            }
+            speak("Route updated", "maneuver");
+            setToast("Updated route from your current location");
+            return;
+          }
+        } catch {
+          // Fallback to OSRM direct client guidance
+        }
+
+        try {
+          const g = await fetchGuidance(origin, dest);
+          if (g.geometry.length > 1) {
+            setActiveCoords(g.geometry);
+            setActiveSpans(undefined);
+            navEngineRef.current = new NavigationEngine({
+              geometry: g.geometry,
+              distanceM: g.distanceM,
+              durationS: g.durationS,
+              legs: g.legs,
+              destinationName: trip.destination,
+            });
+            if (mode === "demo") {
+              setDemoState((prev) => ({ ...prev, alongKm: 0 }));
+            }
+            speak("Route updated", "maneuver");
+            setToast("Rerouted cleanly from your current location");
+            return;
+          }
+        } catch {
+          setToast("Could not reroute right now, keeping agreed route");
+        }
+      } finally {
+        setIsRerouting(false);
+      }
+    },
+    [baseRoute.coords, mode, trip.destination],
+  );
+
+  // Feed active GPS/demo fix into NavigationEngine
+  useEffect(() => {
+    if (!activeFix || !navEngineRef.current) return;
+    const next = navEngineRef.current.update({
+      lng: activeFix.lng,
+      lat: activeFix.lat,
+      speedMs: activeFix.speedMs,
+      heading: activeFix.heading,
+    });
+    setNavState(next);
+
+    if (next.voicePrompt) {
+      speak(next.voicePrompt.text, next.voicePrompt.priority);
+    }
+
+    // When live GPS lock starts away from route corridor (> 120 m), auto-route from current location
+    if (
+      mode === "gps" &&
+      !initialGpsRouteRef.current &&
+      next.snappedFix.offsetM > 120 &&
+      !isRerouting
+    ) {
+      initialGpsRouteRef.current = true;
+      void triggerReroute([activeFix.lng, activeFix.lat], true);
+      return;
+    }
+
+    if (next.offRoute && !isRerouting) {
+      void triggerReroute([activeFix.lng, activeFix.lat], false);
+    }
+  }, [activeFix, isRerouting, mode, triggerReroute]);
+
+  usePublishPosition(trip.id, uid, activeFix, 2000);
+
+  const positions = usePositions(trip.id);
+  const stops = useStops(trip.id);
+  const tripStatus = useTripStatus(trip.id, (newHostId, hostName) => {
+    setToast(
+      newHostId === uid
+        ? "You are now the convoy host"
+        : `${hostName || "Next member"} is now the host`,
+    );
+  });
+
+  // Compute alongKm, gap to leader, semantic ConvoyStatus, and 3D avatar props
+  const { railVehicles, mapVehicles } = useMemo(() => {
+    const approved = members.filter((m) => m.approved);
+    const now = Date.now();
+    const destCoord = activeCoords[activeCoords.length - 1];
+
+    const base = approved.map((m, idx) => {
+      const pos = positions[m.userId];
+      const fallbackCoord = activeCoords[Math.min(activeCoords.length - 1, idx)] ?? [75.78, 26.91];
+      let lng = m.userId === uid && activeFix ? activeFix.lng : (pos?.lng ?? fallbackCoord[0]);
+      let lat = m.userId === uid && activeFix ? activeFix.lat : (pos?.lat ?? fallbackCoord[1]);
+      let heading =
+        m.userId === uid && activeFix
+          ? (activeFix.heading ?? pos?.heading ?? null)
+          : (pos?.heading ?? null);
+
+      // Apply light route-snapped display position for smooth road hugging on my vehicle
+      if (m.userId === uid && navState?.snappedFix.snapped) {
+        lng = navState.snappedFix.lng;
+        lat = navState.snappedFix.lat;
+        heading = heading ?? navState.snappedFix.heading ?? null;
+      }
+      if (heading === null) {
+        heading = routeTangentHeading(activeCoords, lng, lat);
+      }
+
+      const alongKm = projectAlongKm(activeCoords, [lng, lat]);
+      const speedKmh =
+        m.userId === uid && activeFix?.speedMs != null
+          ? Math.round(activeFix.speedMs * 3.6)
+          : pos?.speedMs != null
+            ? Math.round(pos.speedMs * 3.6)
+            : 0;
+      const online = pos ? now - pos.at <= 60_000 : true;
+      const distToDestM = destCoord ? haversineM([lng, lat], destCoord) : 9999;
+
+      return { m, lng, lat, heading, alongKm, speedKmh, online, distToDestM };
+    });
+
+    const maxAlong = Math.max(0, ...base.map((b) => b.alongKm));
+    const leaderId = base.reduce(
+      (best, cur) => (cur.alongKm >= best.alongKm ? cur : best),
+      base[0]!,
+    )?.m.userId;
+
+    const rail: RailVehicle[] = [];
+    const markers: VehicleMarker[] = [];
+
+    for (const b of base) {
+      const gapKm = Math.max(0, maxAlong - b.alongKm);
+      if (gapKm > longestGapKmRef.current) longestGapKmRef.current = gapKm;
+
+      let status: ConvoyStatus = "In formation";
+      if (!b.online) status = "Offline";
+      else if (b.distToDestM <= 300) status = "Arrived";
+      else if (b.m.userId === leaderId) status = "Leading";
+      else if (gapKm > thresholdKm) status = "Separated";
+      else if (gapKm > thresholdKm * 0.5) status = "Drifting";
+
+      if (status === "Separated" && b.m.userId !== uid) {
+        const prevSpoken = lastSpokenSepRef.current[b.m.userId] ?? 0;
+        if (now - prevSpoken > 90_000) {
+          lastSpokenSepRef.current[b.m.userId] = now;
+          speak(`${b.m.displayName} has separated, ${gapKm.toFixed(1)} kilometers back`, "convoy");
+        }
+      }
+
+      const avatarId = b.m.avatar?.id ?? DEFAULT_AVATAR.avatarId;
+      const avatarColour = b.m.avatar?.colour ?? VEHICLE_HEX[b.m.color] ?? DEFAULT_AVATAR.colour;
+
+      rail.push({
+        userId: b.m.userId,
+        letter: b.m.letter,
+        name: b.m.displayName,
+        vehicleLabel: b.m.vehicleLabel,
+        color: b.m.color,
+        vehicleType: b.m.vehicleType,
+        alongKm: b.alongKm,
+        gapM: gapKm * 1000,
+        speedKmh: b.speedKmh,
+        status,
+        isMe: b.m.userId === uid,
+      });
+
+      markers.push({
+        id: b.m.userId,
+        lat: b.lat,
+        lng: b.lng,
+        heading: b.heading,
+        speedKmh: b.speedKmh,
+        color: b.m.color,
+        vehicleType: b.m.vehicleType,
+        avatarId,
+        avatarColour,
+        gapText: b.m.userId === leaderId ? "Leader" : gapKm > 0.05 ? `${gapKm.toFixed(1)} km` : "",
+        status,
+        label: b.m.displayName,
+        isMe: b.m.userId === uid,
+        accuracyM: 15,
+        online: b.online,
+        ...(b.m.userId === uid ? { onClick: () => setAvatarOpen(true) } : {}),
+      });
+    }
+
+    return { railVehicles: rail, mapVehicles: markers };
+  }, [activeCoords, activeFix, members, navState, positions, thresholdKm, uid]);
+
+  const mapStops = useMemo(
+    () =>
+      stops
+        .filter((s) => s.status === "confirmed" && s.lng !== null && s.lat !== null)
+        .map((s) => ({ id: s.id, name: s.name, lng: s.lng!, lat: s.lat! })),
+    [stops],
+  );
+
+  const alternativeGeometries = useMemo<AlternativePath[]>(
+    () =>
+      altRoutes
+        .map((r, index) => ({ index, coords: extractCoords(r.geometry) }))
+        .filter((item) => item.index !== selectedAltIdx && item.coords.length >= 2),
+    [altRoutes, selectedAltIdx],
+  );
+
+  const { callouts: alternativeCallouts, recommendedSwitch } = useMemo(() => {
+    const parsed = altRoutes.map((r) => ({
+      durationMin: r.durationMin,
+      ...(typeof r.hasTolls === "boolean" ? { hasTolls: r.hasTolls } : {}),
+      coords: extractCoords(r.geometry),
+    }));
+    const jamDelay = simulatedJam || jamLocations.length > 0 ? 7 : 0;
+    const res = evaluateAlternatives(parsed, selectedAltIdx, jamDelay);
+    const callouts: AlternativeCallout[] = res.callouts.map((c) => ({
+      index: c.index,
+      label: c.label,
+      tone: c.tone,
+      hasTolls: c.hasTolls,
+      coord: c.coord,
+    }));
+    return { callouts, recommendedSwitch: res.recommendedSwitch };
+  }, [altRoutes, selectedAltIdx, simulatedJam, jamLocations.length]);
+
+  const trafficFeatures = useMemo(() => {
+    const probes = [
+      ...mapVehicles
+        .filter((v) => v.online && (v.speedKmh ?? 0) > 0)
+        .map((v) => ({ lng: v.lng, lat: v.lat, speedKmh: v.speedKmh ?? 0 })),
+      ...jamLocations.map((j) => ({ lng: j.lng, lat: j.lat, speedKmh: 5, isJamReported: true })),
+    ];
+    return buildTrafficFeatures(activeCoords, activeSpans, probes, trafficMode, simulatedJam);
+  }, [activeCoords, activeSpans, mapVehicles, jamLocations, trafficMode, simulatedJam]);
+
+  // Clear unread badge whenever chat tab becomes visible
+  useEffect(() => {
+    if (tab === "chat" && snap !== "peek") {
+      setUnreadChat(0);
+    }
+  }, [tab, snap]);
+
+  // Incoming alerts, chat, and SOS
+  const messages = useMessages(trip.id, (msg) => {
+    if (msg.userId === uid) return;
+    const sender = members.find((m) => m.userId === msg.userId);
+    const senderName = sender?.displayName ?? "Convoy";
+
+    if (msg.kind === "sos") {
+      soundFx.alertChime();
+      navigator.vibrate?.([200, 100, 200]);
+      speak(`Emergency S O S from ${senderName}`, "sos");
+      const packet = {
+        senderName,
+        body: msg.body,
+        coords: parseSosCoords(msg.body),
+      };
+      setActiveSos(packet);
+      setPinnedSos(packet);
+    } else if (msg.kind === "quick") {
+      soundFx.alertChime();
+      navigator.vibrate?.([100, 50, 100]);
+      if (msg.body === "Hazard" || msg.body === "Slow down") {
+        const senderPos = positions[msg.userId];
+        if (senderPos) {
+          setJamLocations((prev) => [
+            ...prev.slice(-4),
+            { lng: senderPos.lng, lat: senderPos.lat },
+          ]);
+        }
+      }
+      setIncomingBanner({
+        sender: senderName,
+        color: sender?.color ?? "v1",
+        text: msg.body,
+      });
+    } else if (msg.kind === "chat") {
+      if (snap === "peek" || tab !== "chat") {
+        setUnreadChat((c) => c + 1);
+        setIncomingBanner({
+          sender: senderName,
+          color: sender?.color ?? "v1",
+          text: msg.body,
+        });
+      }
+    }
+  });
+
+  useEffect(() => {
+    if (!incomingBanner) return;
+    const t = setTimeout(() => setIncomingBanner(null), 6000);
+    return () => clearTimeout(t);
+  }, [incomingBanner]);
+
+  // PTT broadcast
+  const { broadcastClip } = useVoiceBroadcast({
+    tripId: trip.id,
+    userId: uid,
+    senderName: mine.displayName,
+    onReceiveClip: (clip) => {
+      setIncomingBanner({
+        sender: clip.senderName,
+        color: "v2",
+        text: "is talking...",
+      });
+      playVoiceClip(clip.audioBase64);
+    },
+  });
+
+  const ptt = usePushToTalk({
+    onSendClip: (b64, ms) => broadcastClip(b64, ms),
+  });
+
+  const finishAndGoSummary = useCallback(() => {
+    const durationMin = Math.max(1, Math.round((Date.now() - startTimeRef.current) / 60000));
+    const summary = {
+      distanceKm: baseRoute.km,
+      durationMin,
+      longestGapKm: Math.round(longestGapKmRef.current * 10) / 10,
+      stops: stops.filter((s) => s.status === "confirmed").length,
+      arrivals: railVehicles.map((v, i) => ({
+        name: v.name,
+        color: v.color,
+        minutes: i === 0 ? 0 : i * 2,
+      })),
+    };
+    tripStore.finish(summary);
+    setStoreSummary(summary);
+    setActiveStatus("ended");
+    navigate("/summary");
+  }, [baseRoute.km, navigate, railVehicles, setActiveStatus, setStoreSummary, stops]);
+
+  useEffect(() => {
+    if (tripStatus === "ended") finishAndGoSummary();
+  }, [tripStatus, finishAndGoSummary]);
+
+  const handleEndTrip = async () => {
+    setEndConfirmOpen(false);
+    if (trip.id) await endTripRemote(trip.id).catch(() => undefined);
+    finishAndGoSummary();
+  };
+
+  const handleLeave = async () => {
+    if (trip.id) await leaveTripRemote(trip.id, uid).catch(() => undefined);
+    tripStore.leave();
+    tripStore.setTrip(null);
+    clearActive();
+    navigate("/");
+  };
+
+  const sendQuickAlert = async (label: string) => {
+    try {
+      await sendMessage(trip.id!, uid, "quick", label);
+      setToast(`Sent "${label}"`);
+      setReportOpen(false);
+    } catch (e) {
+      setToast(e instanceof Error ? e.message : "Alert rate limited");
+    }
+  };
+
+  const triggerSos = async () => {
+    const lng = activeFix?.lng ?? activeCoords[0]?.[0] ?? 75.7873;
+    const lat = activeFix?.lat ?? activeCoords[0]?.[1] ?? 26.9124;
+    const pkt = formatSosPacket({ lat, lng, driverName: mine.displayName, tripName: trip.name });
+    await sendMessage(trip.id!, uid, "sos", pkt.body);
+    setToast("Emergency SOS sent to convoy");
+  };
+
+  const simulateWrongTurn = () => {
+    setMenuOpen(false);
+    const curLng = activeFix?.lng ?? activeCoords[0]?.[0] ?? 75.7873;
+    const curLat = activeFix?.lat ?? activeCoords[0]?.[1] ?? 26.9124;
+    // Shift ~120 m off corridor
+    const shifted: LngLat = [curLng + 0.0012, curLat + 0.0005];
+    setMode("demo");
+    setDemoState((prev) => ({
+      ...prev,
+      lng: shifted[0],
+      lat: shifted[1],
+      heading: 90,
+    }));
+    if (navEngineRef.current) {
+      for (let i = 0; i < 3; i++) {
+        navEngineRef.current.update({
+          lng: shifted[0] + i * 0.0001,
+          lat: shifted[1],
+          speedMs: 12,
+          heading: 90,
+        });
+      }
+    }
+    void triggerReroute(shifted, true);
+  };
+
+  const handleSelectAlternative = (altIdx: number) => {
+    const picked = altRoutes[altIdx];
+    const pickedCoords = extractCoords(picked?.geometry);
+    if (!picked || pickedCoords.length < 2) return;
+    setSelectedAltIdx(altIdx);
+    setDismissedSwitchIdx(null);
+    setSimulatedJam(false);
+    setActiveCoords(pickedCoords);
+    setActiveSpans(picked.traffic);
+    navEngineRef.current = new NavigationEngine({
+      ...picked,
+      geometry: pickedCoords,
+      destinationName: trip.destination,
+    });
+    if (mode === "demo") {
+      setDemoState((prev) => ({ ...prev, alongKm: 0 }));
+    }
+    setToast(`Switched route (${picked.durationMin} min)`);
+  };
+
+  const cycleTrafficMode = () => {
+    const next: TrafficOverlayMode =
+      trafficMode === "full" ? "incidents" : trafficMode === "incidents" ? "off" : "full";
+    setTrafficMode(next);
+    const label =
+      next === "full"
+        ? "Full traffic colors (Green/Amber/Red)"
+        : next === "incidents"
+          ? "Slowdowns only (Amber/Red)"
+          : "Traffic overlay off";
+    setToast(label);
+  };
+
+  const toggleSimTraffic = () => {
+    setMenuOpen(false);
+    setSimulatedJam((prev) => {
+      const next = !prev;
+      setDismissedSwitchIdx(null);
+      if (next) {
+        if (trafficMode === "off") setTrafficMode("full");
+        setToast("Simulated heavy red traffic jam ahead (+7 min)");
+        speak("Heavy traffic ahead on route", "maneuver");
+      } else {
+        setToast("Cleared simulated traffic");
+      }
+      return next;
+    });
+  };
+
+  const showAlternateRoutes = () => {
+    setCamera("free");
+    setRouteFitTrigger((k) => k + 1);
+    setToast(
+      alternativeCallouts.length > 0
+        ? `Comparing ${alternativeCallouts.length + 1} routes and ETAs`
+        : "Showing route overview",
+    );
+  };
+
+  const cycleQuality = () => {
+    const next: QualityPref = qualityPref === "auto" ? "on" : qualityPref === "on" ? "off" : "auto";
+    setQualityPref(next);
+    try {
+      localStorage.setItem("tripmode.3dQuality", next);
+    } catch {
+      // ignore storage errors
+    }
+    const label = next === "auto" ? "Auto" : next === "on" ? "On" : "Off (2D)";
+    setToast(`3D vehicles: ${label}`);
+  };
+
+  const handleToggleVoice = () => {
+    const muted = toggleVoiceMuted();
+    setVoiceMutedState(muted);
+    setToast(muted ? "Voice guidance muted" : "Voice guidance active");
+  };
+
+  const handleAddQuickStop = async (label: string, overrideCoord?: LngLat | null) => {
+    setRouteSearchOpen(false);
+    const coord =
+      overrideCoord ??
+      (activeFix ? ([activeFix.lng, activeFix.lat] as LngLat) : (activeCoords[0] ?? null));
+    try {
+      await createStopRemote(trip.id!, label, coord);
+      setToast(`Added stop suggestion: ${label}`);
+    } catch {
+      setToast("Could not add stop");
+    }
+  };
+
+  /** Route directly inside Trip Mode to a target coordinate (SOS person, Petrol Pump, or searched place). */
+  const navigateToInApp = useCallback(
+    async (target: LngLat, label: string, isSos = false) => {
+      const origin: LngLat = activeFix
+        ? [activeFix.lng, activeFix.lat]
+        : (activeCoords[0] ?? [75.7873, 26.9124]);
+
+      setDiversionTarget({ label, isSos });
+      setActiveSos(null);
+      setRouteSearchOpen(false);
+      setFocusTarget({ lng: target[0], lat: target[1], key: Date.now() });
+
+      try {
+        const qs = new URLSearchParams({
+          from: `${origin[0]},${origin[1]}`,
+          to: `${target[0]},${target[1]}`,
+        });
+        const list = await apiFetch<GeoRoutePayload[]>(`/api/geo/route?${qs}`);
+        const picked = list?.[0];
+        const pickedCoords = extractCoords(picked?.geometry);
+        if (picked && pickedCoords.length > 1) {
+          setActiveCoords(pickedCoords);
+          setActiveSpans(picked.traffic);
+          navEngineRef.current = new NavigationEngine({
+            ...picked,
+            geometry: pickedCoords,
+            destinationName: label,
+          });
+          if (mode === "demo") {
+            setDemoState((prev) => ({ ...prev, alongKm: 0 }));
+          }
+          setCamera("follow");
+          speak(`Navigating to ${label}`, isSos ? "sos" : "maneuver");
+          setToast(`Navigating inside app to ${label}`);
+          return;
+        }
+      } catch {
+        // Fallback to client OSRM or direct vector line
+      }
+
+      try {
+        const g = await fetchGuidance(origin, target);
+        if (g.geometry.length > 1) {
+          setActiveCoords(g.geometry);
+          navEngineRef.current = new NavigationEngine({
+            geometry: g.geometry,
+            distanceM: g.distanceM,
+            durationS: g.durationS,
+            legs: g.legs,
+            destinationName: label,
+          });
+          if (mode === "demo") {
+            setDemoState((prev) => ({ ...prev, alongKm: 0 }));
+          }
+          setCamera("follow");
+          speak(`Navigating to ${label}`, isSos ? "sos" : "maneuver");
+          setToast(`Navigating inside app to ${label}`);
+          return;
+        }
+      } catch {
+        // Straight-line vector fallback when offline
+      }
+
+      const fallbackGeom: LngLat[] = [origin, target];
+      setActiveCoords(fallbackGeom);
+      navEngineRef.current = new NavigationEngine({
+        geometry: fallbackGeom,
+        destinationName: label,
+      });
+      setCamera("follow");
+      setToast(`Direct heading set to ${label}`);
+    },
+    [activeCoords, activeFix, mode],
+  );
+
+  const resumeMainRoute = useCallback(() => {
+    setDiversionTarget(null);
+    const activeAlt = altRoutes[selectedAltIdx];
+    const altCoords = extractCoords(activeAlt?.geometry);
+    const coords = altCoords.length > 1 ? altCoords : baseRoute.coords;
+    setActiveCoords(coords);
+    setActiveSpans(activeAlt?.traffic);
+    navEngineRef.current = new NavigationEngine({
+      geometry: coords,
+      distanceKm: activeAlt?.distanceKm ?? baseRoute.km,
+      destinationName: trip.destination,
+    });
+    if (mode === "demo") {
+      setDemoState((prev) => ({ ...prev, alongKm: 0 }));
+    }
+    setCamera("follow");
+    setToast(`Resumed convoy route to ${trip.destination}`);
+  }, [altRoutes, baseRoute.coords, baseRoute.km, mode, selectedAltIdx, trip.destination]);
+
+  const handleCategoryFilter = useCallback(
+    async (category: PlaceCategory) => {
+      if (activeCategory === category) {
+        setActiveCategory(null);
+        setNearbyPois([]);
+        setSelectedPoi(null);
+        return;
+      }
+
+      setActiveCategory(category);
+      setSelectedPoi(null);
+      setPoiLoading(true);
+      const center: LngLat = activeFix
+        ? [activeFix.lng, activeFix.lat]
+        : (activeCoords[0] ?? [75.7873, 26.9124]);
+
+      try {
+        const list = await searchNearby(center, category, 8000);
+        setNearbyPois(list);
+        if (list[0]) {
+          setSelectedPoi(list[0]);
+          setFocusTarget({ lng: list[0].lngLat[0], lat: list[0].lngLat[1], key: Date.now() });
+        }
+      } catch {
+        setNearbyPois([]);
+      } finally {
+        setPoiLoading(false);
+      }
+    },
+    [activeCategory, activeCoords, activeFix],
+  );
+
+  const handlePlaceSearchSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = placeQuery.trim();
+    if (!q) return;
+    const offline = matchOfflinePlaces(q);
+    if (offline.length > 0) setPlaceHits(offline);
+    setPlaceSearching(true);
+    try {
+      const center = activeFix ? ([activeFix.lng, activeFix.lat] as LngLat) : activeCoords[0];
+      try {
+        const qs = new URLSearchParams({
+          q,
+          ...(center ? { lat: String(center[1]), lng: String(center[0]) } : {}),
+        });
+        const rows = await apiFetch<
+          Array<{ name: string; address?: string; lng: number; lat: number }>
+        >(`/api/geo/search?${qs}`);
+        if (Array.isArray(rows) && rows.length > 0) {
+          const merged = [
+            ...offline,
+            ...rows.map((r) => ({
+              name: r.name,
+              ...(r.address ? { detail: r.address } : {}),
+              lngLat: [r.lng, r.lat] as LngLat,
+            })),
+          ];
+          setPlaceHits(merged.slice(0, 10));
+          return;
+        }
+      } catch {
+        // Fallback to direct geocoder helper
+      }
+      if (offline.length === 0) {
+        const hits = await searchPlaces(q);
+        setPlaceHits(hits);
+      }
+    } finally {
+      setPlaceSearching(false);
+    }
+  };
+
+  const mapPois = useMemo<MapPoi[]>(() => {
+    const iconByCat = Object.fromEntries(CATEGORIES.map((c) => [c.id, c.icon]));
+    return nearbyPois.map((p) => ({
+      id: p.id,
+      name: p.name,
+      category: p.category,
+      icon: iconByCat[p.category] ?? "place",
+      lng: p.lngLat[0],
+      lat: p.lngLat[1],
+      distanceM: p.distanceM,
+    }));
+  }, [nearbyPois]);
+
+  const sosMarker = useMemo<SosMarker | null>(() => {
+    const src = activeSos ?? pinnedSos;
+    if (!src?.coords) return null;
+    return {
+      lng: src.coords.lng,
+      lat: src.coords.lat,
+      label: `SOS · ${src.senderName}`,
+    };
+  }, [activeSos, pinnedSos]);
+
+  const sosDistanceLabel = useMemo(() => {
+    const src = activeSos ?? pinnedSos;
+    if (!src?.coords || !activeFix) return undefined;
+    const dKm = haversineM([activeFix.lng, activeFix.lat], [src.coords.lng, src.coords.lat]) / 1000;
+    return `${dKm.toFixed(1)} km away`;
+  }, [activeSos, pinnedSos, activeFix]);
+
+  const toggleTheme = () => {
+    const nextDark = !document.documentElement.classList.contains("dark");
+    document.documentElement.classList.toggle("dark", nextDark);
+    localStorage.setItem("tripmode-theme", nextDark ? "dark" : "light");
+  };
+
+  const pendingMembers = useMemo(() => members.filter((m) => !m.approved), [members]);
+  const inviteUrl = `${window.location.origin}/join/${trip.inviteCode}`;
+  const myAvatarValue: { avatarId: AvatarId; colour: string } = {
+    avatarId: mine.avatar?.id ?? DEFAULT_AVATAR.avatarId,
+    colour: mine.avatar?.colour ?? VEHICLE_HEX[mine.color] ?? DEFAULT_AVATAR.colour,
+  };
+
+  const remainingTimeText = navState
+    ? navState.arrived
+      ? "Arrived"
+      : fmtTimeRemaining(navState.remainingDurationS)
+    : baseRoute.hours;
+  const remainingDistText = navState
+    ? `${(navState.remainingDistanceM / 1000).toFixed(navState.remainingDistanceM < 10000 ? 1 : 0)} km`
+    : `${baseRoute.km} km`;
+  const arrivalClockText = navState
+    ? fmtArrivalClock(navState.eta)
+    : fmtArrivalClock(new Date(Date.now() + Math.max(15, baseRoute.km) * 60_000));
+
+  return (
+    <div className="relative h-[100dvh] w-screen overflow-hidden bg-surface-dim">
+      {/* Full-viewport Map Canvas */}
+      <div className="h-full w-full sm:[@media(orientation:landscape)_and_(max-height:560px)]:pl-[320px] lg:pl-[408px]">
+        <ConvoyMap
+          mode="live"
+          route={activeCoords}
+          agreedRoute={baseRoute.coords}
+          trafficFeatures={trafficFeatures}
+          alternatives={alternativeGeometries}
+          alternativeCallouts={alternativeCallouts}
+          onSelectAlternative={handleSelectAlternative}
+          vehicles={mapVehicles}
+          stops={mapStops}
+          pois={mapPois}
+          onSelectPoi={(poi) => {
+            const match = nearbyPois.find((n) => n.id === poi.id);
+            if (match) setSelectedPoi(match);
+            setFocusTarget({ lng: poi.lng, lat: poi.lat, key: Date.now() });
+          }}
+          sosMarker={sosMarker}
+          focusTarget={focusTarget}
+          routeFitTrigger={routeFitTrigger}
+          {...(trip.waypoints
+            ? {
+                waypoints: trip.waypoints.map((w, i) => ({
+                  id: String(i + 1),
+                  name: w.name,
+                  lng: w.lng,
+                  lat: w.lat,
+                })),
+              }
+            : {})}
+          camera={camera}
+          onCameraChange={setCamera}
+          meId={uid}
+          qualityPref={qualityPref}
+          onQualityDowngrade={() =>
+            setToast("Switched to 2D vehicle icons for smoother frame rate")
+          }
+        />
+      </div>
+
+      {/* Top Google Maps Turn-by-Turn Maneuver Banner (#0B5D56) */}
+      <div className="fixed top-[max(env(safe-area-inset-top),12px)] inset-x-3 sm:inset-x-4 sm:[@media(orientation:landscape)_and_(max-height:560px)]:left-[336px] lg:left-[424px] z-[20] space-y-2 pointer-events-none">
+        <div className="pointer-events-auto rounded-[16px] bg-[#0B5D56] text-white shadow-2 px-3.5 py-3 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[12px] bg-white/10">
+              <Icon name={navState?.icon ?? "navigation"} className="text-[32px] text-white" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-baseline gap-2">
+                <span className="text-[22px] font-bold leading-none tabular-nums">
+                  {navState
+                    ? navState.arrived
+                      ? "Arrived"
+                      : formatDistance(navState.distanceToManeuverM)
+                    : `${baseRoute.km} km`}
+                </span>
+                <span
+                  className={cn(
+                    "h-2 w-2 rounded-full shrink-0",
+                    connState === "connected"
+                      ? "bg-[#81C995]"
+                      : connState === "reconnecting"
+                        ? "bg-[#FDD663] animate-pulse"
+                        : "bg-[#F28B82]",
+                  )}
+                  title={`Connection: ${connState}`}
+                />
+                {mode === "demo" && (
+                  <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide">
+                    Demo
+                  </span>
+                )}
+              </div>
+              <div className="text-[16px] font-semibold leading-snug truncate">
+                {navState?.primaryText || trip.destination}
+              </div>
+              {navState?.instruction &&
+                navState.instruction.toLowerCase() !== navState.primaryText.toLowerCase() && (
+                  <div className="text-[12px] text-white/80 truncate">{navState.instruction}</div>
+                )}
+            </div>
+          </div>
+
+          <div className="relative flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              aria-label="Share convoy QR code"
+              onClick={() => setInviteOpen(true)}
+              className="h-11 w-11 rounded-full flex items-center justify-center hover:bg-white/15 cursor-pointer"
+            >
+              <Icon name="qr_code_2" className="text-[22px] text-white" />
+            </button>
+            <button
+              type="button"
+              aria-label="Trip options"
+              onClick={() => setMenuOpen((o) => !o)}
+              className="h-11 w-11 rounded-full flex items-center justify-center hover:bg-white/15 cursor-pointer"
+            >
+              <Icon name="more_vert" className="text-[22px] text-white" />
+            </button>
+
+            {menuOpen && (
+              <div className="absolute right-0 top-12 w-64 rounded-[12px] bg-surface text-on-surface shadow-3 border border-outline p-2 space-y-1 z-[40]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setAvatarOpen(true);
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-2.5 rounded-[8px] text-[13px] hover:bg-surface-variant cursor-pointer"
+                >
+                  <Icon name="directions_car" className="text-[18px] text-primary" />
+                  <span>Change 3D driving avatar</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setScanOpen(true);
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-2.5 rounded-[8px] text-[13px] hover:bg-surface-variant cursor-pointer"
+                >
+                  <Icon name="qr_code_scanner" className="text-[18px] text-primary" />
+                  <span>Scan QR to join another</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={simulateWrongTurn}
+                  className="w-full flex items-center gap-2 px-3 py-2.5 rounded-[8px] text-[13px] hover:bg-surface-variant cursor-pointer"
+                >
+                  <Icon name="alt_route" className="text-[18px] text-drifting" />
+                  <span>Simulate wrong turn (reroute)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleSimTraffic}
+                  className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-[8px] text-[13px] hover:bg-surface-variant cursor-pointer"
+                >
+                  <span className="flex items-center gap-2">
+                    <Icon name="traffic" className="text-[18px] text-separated" />
+                    <span>Simulate heavy traffic</span>
+                  </span>
+                  <span className="text-[11px] font-semibold text-primary">
+                    {simulatedJam ? "ON" : "OFF"}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode(mode === "demo" ? "gps" : "demo");
+                    setMenuOpen(false);
+                  }}
+                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-[8px] text-[13px] hover:bg-surface-variant cursor-pointer"
+                >
+                  <span>Location source</span>
+                  <span className="font-medium text-primary uppercase">{mode}</span>
+                </button>
+                {mode === "demo" && (
+                  <div className="px-3 py-2 space-y-1">
+                    <div className="flex justify-between text-[12px] text-on-surface-muted tabular-nums">
+                      <span>Demo speed</span>
+                      <span>{demoSpeedKmh} km/h</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={20}
+                      max={110}
+                      step={5}
+                      value={demoSpeedKmh}
+                      onChange={(e) => setDemoSpeedKmh(Number(e.target.value))}
+                      className="w-full accent-primary"
+                    />
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    toggleTheme();
+                    setMenuOpen(false);
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-2.5 rounded-[8px] text-[13px] hover:bg-surface-variant cursor-pointer"
+                >
+                  <Icon name="contrast" className="text-[18px] text-on-surface-muted" />
+                  <span>Toggle light / dark</span>
+                </button>
+                <div className="border-t border-outline my-1" />
+                {isHost ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        void handleLeave();
+                      }}
+                      className="w-full text-left px-3 py-2.5 rounded-[8px] text-[13px] font-medium text-on-surface hover:bg-surface-variant cursor-pointer"
+                    >
+                      {members.filter((m) => m.userId !== uid).length > 0
+                        ? "Leave convoy (pass host)"
+                        : "Leave & end convoy"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        setEndConfirmOpen(true);
+                      }}
+                      className="w-full text-left px-3 py-2.5 rounded-[8px] text-[13px] font-medium text-separated hover:bg-separated/10 cursor-pointer"
+                    >
+                      End trip for everyone
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void handleLeave()}
+                    className="w-full text-left px-3 py-2.5 rounded-[8px] text-[13px] font-medium text-separated hover:bg-separated/10 cursor-pointer"
+                  >
+                    Leave trip
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Conditional Next Step ("Then ...") / Rerouting / Diversion Pill */}
+        <div className="flex flex-wrap items-center gap-2 pointer-events-auto">
+          {isRerouting && (
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-drifting px-3 py-1.5 text-[12px] font-semibold text-white shadow-2">
+              <Icon name="sync" className="text-[16px] animate-spin" />
+              <span>Rerouting...</span>
+            </div>
+          )}
+          {diversionTarget && (
+            <div className="inline-flex items-center gap-2 rounded-full bg-surface border border-outline px-3 py-1.5 text-[12px] font-medium text-on-surface shadow-2">
+              <Icon
+                name={diversionTarget.isSos ? "sos" : "directions"}
+                className={cn(
+                  "text-[16px]",
+                  diversionTarget.isSos ? "text-[#D93025]" : "text-primary",
+                )}
+              />
+              <span className="truncate max-w-[170px]">To {diversionTarget.label}</span>
+              <button
+                type="button"
+                onClick={resumeMainRoute}
+                className="text-primary font-semibold hover:underline cursor-pointer"
+              >
+                Resume main route
+              </button>
+            </div>
+          )}
+          {!isRerouting && !diversionTarget && navState?.nextInstruction && !navState.arrived && (
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-[#084742] px-3 py-1.5 text-[12px] font-medium text-white shadow-2">
+              <span className="text-white/75">Then</span>
+              <span className="truncate max-w-[260px]">{navState.nextInstruction}</span>
+            </div>
+          )}
+          {alternativeCallouts.length > 0 && !diversionTarget && (
+            <button
+              type="button"
+              onClick={showAlternateRoutes}
+              className="inline-flex items-center gap-1.5 rounded-full bg-surface border border-outline px-3 py-1.5 text-[12px] font-medium text-primary shadow-2 hover:bg-surface-variant cursor-pointer"
+            >
+              <Icon name="alt_route" className="text-[16px]" />
+              <span>Compare {alternativeCallouts.length + 1} ETA paths</span>
+            </button>
+          )}
+        </div>
+
+        {/* Proactive Traffic / Faster / Similar ETA Reroute Suggestion Card */}
+        {recommendedSwitch &&
+          dismissedSwitchIdx !== recommendedSwitch.index &&
+          !diversionTarget && (
+            <div className="pointer-events-auto flex flex-wrap items-center justify-between gap-2 rounded-[14px] bg-surface border border-primary/40 px-3.5 py-2.5 shadow-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-formation/15 text-formation">
+                  <Icon name="alt_route" className="text-[18px]" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-[13px] font-semibold text-on-surface truncate">
+                    {simulatedJam || jamLocations.length > 0
+                      ? "Heavy traffic ahead on current route"
+                      : "Alternate route available"}
+                  </div>
+                  <div className="text-[11px] text-on-surface-muted truncate">
+                    {recommendedSwitch.label}
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleSelectAlternative(recommendedSwitch.index)}
+                  className="h-8 rounded-full bg-primary text-on-primary px-3 text-[12px] font-medium hover:bg-primary-hover cursor-pointer"
+                >
+                  Switch
+                </button>
+                <button
+                  type="button"
+                  aria-label="Keep current route"
+                  onClick={() => setDismissedSwitchIdx(recommendedSwitch.index)}
+                  className="h-8 w-8 rounded-full flex items-center justify-center hover:bg-surface-variant cursor-pointer"
+                >
+                  <Icon name="close" className="text-[16px]" />
+                </button>
+              </div>
+            </div>
+          )}
+
+        {/* Google Maps Category Filters (Petrol, Food, Hotels, Toilets, Hospital, EV) */}
+        <div className="pointer-events-auto flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5">
+          {CATEGORIES.map((cat) => {
+            const active = activeCategory === cat.id;
+            return (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => void handleCategoryFilter(cat.id)}
+                className={cn(
+                  "shrink-0 inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[12px] font-medium shadow-1 transition-colors cursor-pointer",
+                  active
+                    ? "bg-primary text-on-primary"
+                    : "bg-surface text-on-surface hover:bg-surface-variant",
+                )}
+              >
+                <Icon name={cat.icon} className={cn("text-[16px]", !active && "text-primary")} />
+                <span>{cat.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Active Category POI Results Carousel (Petrol Pumps / Restaurants / Hospitals) */}
+        {activeCategory && (
+          <div className="pointer-events-auto space-y-1.5">
+            {poiLoading ? (
+              <div className="inline-flex items-center gap-2 rounded-full bg-surface px-3.5 py-2 text-[12px] text-on-surface shadow-2">
+                <Icon name="progress_activity" className="text-[16px] animate-spin text-primary" />
+                <span>
+                  Finding nearby {CATEGORIES.find((c) => c.id === activeCategory)?.label}...
+                </span>
+              </div>
+            ) : nearbyPois.length > 0 ? (
+              <div className="flex items-stretch gap-2 overflow-x-auto no-scrollbar pb-1">
+                {nearbyPois.slice(0, 8).map((poi) => {
+                  const isSelected = selectedPoi?.id === poi.id;
+                  return (
+                    <div
+                      key={poi.id}
+                      onClick={() => {
+                        setSelectedPoi(poi);
+                        setFocusTarget({ lng: poi.lngLat[0], lat: poi.lngLat[1], key: Date.now() });
+                      }}
+                      className={cn(
+                        "shrink-0 w-56 rounded-[14px] bg-surface p-2.5 shadow-2 border transition-colors cursor-pointer flex flex-col justify-between gap-2",
+                        isSelected ? "border-primary bg-primary-container/30" : "border-outline",
+                      )}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[13px] font-medium text-on-surface truncate">
+                          {poi.name}
+                        </div>
+                        <div className="text-[11px] text-on-surface-muted tabular-nums">
+                          {formatDistance(poi.distanceM)} away
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void navigateToInApp(poi.lngLat, poi.name);
+                          }}
+                          className="flex-1 h-8 rounded-full bg-primary text-on-primary text-[11px] font-medium hover:bg-primary-hover cursor-pointer flex items-center justify-center gap-1"
+                        >
+                          <Icon name="directions" className="text-[14px]" />
+                          <span>Go</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleAddQuickStop(poi.name, poi.lngLat);
+                          }}
+                          className="h-8 rounded-full bg-surface-dim text-on-surface px-2.5 text-[11px] font-medium hover:bg-surface-variant cursor-pointer"
+                        >
+                          + Stop
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : null}
+          </div>
+        )}
+
+        {/* Pinned SOS Bar (stays visible until cleared even after overlay acknowledge) */}
+        {pinnedSos && !activeSos && (
+          <SosPinnedBanner
+            senderName={pinnedSos.senderName}
+            {...(sosDistanceLabel ? { distanceLabel: sosDistanceLabel } : {})}
+            onNavigateInApp={() => {
+              if (pinnedSos.coords) {
+                void navigateToInApp(
+                  [pinnedSos.coords.lng, pinnedSos.coords.lat],
+                  `${pinnedSos.senderName} (SOS)`,
+                  true,
+                );
+              }
+            }}
+            onViewOnMap={() => {
+              if (pinnedSos.coords) {
+                setFocusTarget({
+                  lng: pinnedSos.coords.lng,
+                  lat: pinnedSos.coords.lat,
+                  key: Date.now(),
+                });
+              }
+            }}
+            onDismiss={() => setPinnedSos(null)}
+          />
+        )}
+
+        {/* Google Maps Search Popover (search petrol pumps, hotels, places, or quick stops) */}
+        {routeSearchOpen && (
+          <div className="pointer-events-auto rounded-[16px] bg-surface shadow-3 border border-outline p-3 space-y-2.5 max-w-sm">
+            <div className="flex items-center justify-between">
+              <span className="text-[13px] font-medium text-on-surface">
+                Search places or add convoy stop
+              </span>
+              <button
+                type="button"
+                aria-label="Close stop search"
+                onClick={() => setRouteSearchOpen(false)}
+                className="h-8 w-8 rounded-full flex items-center justify-center hover:bg-surface-variant cursor-pointer"
+              >
+                <Icon name="close" className="text-[18px]" />
+              </button>
+            </div>
+            <form onSubmit={(e) => void handlePlaceSearchSubmit(e)} className="flex gap-1.5">
+              <input
+                value={placeQuery}
+                onChange={(e) => setPlaceQuery(e.target.value)}
+                placeholder="Search petrol pump, dhaba, hotel..."
+                className="flex-1 h-10 rounded-full bg-surface-dim px-3.5 text-[13px] outline-none border border-outline focus:border-primary"
+              />
+              <Button type="submit" disabled={placeSearching} className="h-10 px-3.5 text-[12px]">
+                {placeSearching ? "..." : "Find"}
+              </Button>
+            </form>
+            {placeHits.length > 0 && (
+              <div className="max-h-40 overflow-y-auto divide-y divide-outline">
+                {placeHits.map((hit, idx) => (
+                  <div
+                    key={`${hit.name}-${idx}`}
+                    className="py-2 flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-[12px] font-medium text-on-surface truncate">
+                        {hit.name}
+                      </div>
+                      {hit.detail && (
+                        <div className="text-[11px] text-on-surface-muted truncate">
+                          {hit.detail}
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => void navigateToInApp(hit.lngLat, hit.name)}
+                        className="h-7 rounded-full bg-primary px-2.5 text-[11px] font-medium text-on-primary cursor-pointer"
+                      >
+                        Go
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleAddQuickStop(hit.name, hit.lngLat)}
+                        className="h-7 rounded-full bg-surface-dim px-2.5 text-[11px] font-medium text-on-surface cursor-pointer"
+                      >
+                        + Stop
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="flex flex-wrap gap-1.5 pt-1 border-t border-outline">
+              {["Fuel station", "Highway dhaba", "Coffee break", "Rest area"].map((lbl) => (
+                <Button
+                  key={lbl}
+                  variant="tonal"
+                  className="h-8 px-2.5 text-[11px]"
+                  onClick={() => void handleAddQuickStop(lbl)}
+                >
+                  {lbl}
+                </Button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Quick Alerts Drawer (opened from Report pill) */}
+        {reportOpen && (
+          <div className="pointer-events-auto rounded-[14px] bg-surface/95 backdrop-blur-sm px-3 py-2 shadow-2 border border-outline">
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-[11px] font-medium uppercase tracking-wide text-on-surface-muted">
+                Send convoy alert
+              </span>
+              <button
+                type="button"
+                aria-label="Close report alerts"
+                onClick={() => setReportOpen(false)}
+                className="h-6 w-6 rounded-full flex items-center justify-center hover:bg-surface-variant cursor-pointer"
+              >
+                <Icon name="close" className="text-[16px]" />
+              </button>
+            </div>
+            <QuickAlertsRow onSend={(lbl) => void sendQuickAlert(lbl)} />
+          </div>
+        )}
+
+        {incomingBanner && (
+          <div className="pointer-events-auto">
+            <IncomingAlertBanner
+              senderName={incomingBanner.sender}
+              color={incomingBanner.color}
+              text={incomingBanner.text}
+              onDismiss={() => setIncomingBanner(null)}
+            />
+          </div>
+        )}
+      </div>
+
+      {/* Right-Edge Circular Floating Stack (Compass, Search, Mute, Traffic, 3D, Report, PTT) */}
+      <div
+        className={cn(
+          "fixed right-3 sm:right-4 z-[20] flex flex-col items-end gap-2 transition-all",
+          snap === "peek"
+            ? "bottom-28 sm:[@media(orientation:landscape)_and_(max-height:560px)]:bottom-6 lg:bottom-8"
+            : "hidden sm:[@media(orientation:landscape)_and_(max-height:560px)]:flex lg:flex lg:bottom-8 sm:[@media(orientation:landscape)_and_(max-height:560px)]:bottom-6",
+        )}
+      >
+        {/* Right-edge stack top: Compass, Search along route, Voice Mute, 3D Quality */}
+        <button
+          type="button"
+          aria-label={
+            camera === "overview" ? "Switch to 3D heading-up" : "Switch to north-up overview"
+          }
+          onClick={() => setCamera((c) => (c === "overview" ? "follow" : "overview"))}
+          className="flex h-12 w-12 items-center justify-center rounded-full bg-black/80 text-white shadow-2 hover:bg-black cursor-pointer"
+        >
+          <span
+            className="flex flex-col items-center justify-center transition-transform"
+            style={{
+              transform:
+                camera === "follow" && activeFix?.heading != null
+                  ? `rotate(${-Math.round(activeFix.heading)}deg)`
+                  : "rotate(0deg)",
+            }}
+          >
+            <Icon
+              name={camera === "overview" ? "navigation" : "explore"}
+              className={cn("text-[22px]", camera === "follow" ? "text-[#F28B82]" : "text-white")}
+            />
+          </span>
+        </button>
+
+        <button
+          type="button"
+          aria-label="Search stops along route"
+          onClick={() => setRouteSearchOpen((o) => !o)}
+          className="flex h-12 w-12 items-center justify-center rounded-full bg-black/80 text-white shadow-2 hover:bg-black cursor-pointer"
+        >
+          <Icon name="search" className="text-[22px]" />
+        </button>
+
+        <button
+          type="button"
+          aria-label={voiceMuted ? "Unmute voice guidance" : "Mute voice guidance"}
+          onClick={handleToggleVoice}
+          className="flex h-12 w-12 items-center justify-center rounded-full bg-black/80 text-white shadow-2 hover:bg-black cursor-pointer"
+        >
+          <Icon
+            name={voiceMuted ? "volume_off" : "volume_up"}
+            className={cn("text-[22px]", voiceMuted && "text-[#F28B82]")}
+          />
+        </button>
+
+        <button
+          type="button"
+          aria-label="Toggle traffic road coloring"
+          onClick={cycleTrafficMode}
+          className="flex h-12 w-12 items-center justify-center rounded-full bg-black/80 text-white shadow-2 hover:bg-black cursor-pointer"
+        >
+          <Icon
+            name="traffic"
+            className={cn(
+              "text-[22px]",
+              trafficMode === "full"
+                ? "text-[#81C995]"
+                : trafficMode === "incidents"
+                  ? "text-[#FDD663]"
+                  : "text-white/60",
+            )}
+          />
+        </button>
+
+        <button
+          type="button"
+          aria-label="Toggle 3D vehicles quality"
+          onClick={cycleQuality}
+          className="flex h-12 w-12 items-center justify-center rounded-full bg-black/80 text-white shadow-2 hover:bg-black cursor-pointer"
+        >
+          <Icon
+            name={qualityPref === "off" ? "layers" : "view_in_ar"}
+            className={cn("text-[22px]", qualityPref === "on" && "text-[#8AB4F8]")}
+          />
+        </button>
+
+        {/* Report pill + PTT Push-To-Talk */}
+        <button
+          type="button"
+          aria-label="Report road hazard or convoy alert"
+          onClick={() => setReportOpen((o) => !o)}
+          className="flex h-12 items-center gap-1.5 rounded-full bg-surface text-on-surface px-4 shadow-2 border border-outline hover:bg-surface-variant cursor-pointer"
+        >
+          <Icon name="add_alert" className="text-[20px] text-primary" />
+          <span className="text-[13px] font-medium">Report</span>
+        </button>
+
+        <PttButton
+          isRecording={ptt.isRecording}
+          seconds={ptt.recordingSeconds}
+          onStart={() => void ptt.startTalking()}
+          onStop={() => ptt.stopTalking()}
+        />
+      </div>
+
+      {/* Bottom-Left Redesigned SOS Safety Control (kept clear of bottom attribution bar) */}
+      <div
+        className={cn(
+          "fixed left-3 sm:left-4 sm:[@media(orientation:landscape)_and_(max-height:560px)]:left-[336px] lg:left-[424px] z-[20] transition-all",
+          snap === "peek"
+            ? "bottom-28 sm:[@media(orientation:landscape)_and_(max-height:560px)]:bottom-8 lg:bottom-10"
+            : "hidden sm:[@media(orientation:landscape)_and_(max-height:560px)]:block lg:block lg:bottom-10 sm:[@media(orientation:landscape)_and_(max-height:560px)]:bottom-8",
+        )}
+      >
+        <SosButton onTrigger={() => void triggerSos()} />
+      </div>
+
+      {/* BottomSheet (Mobile Google Maps Trip Bar in peek, expands to Convoy/Chat/Stops) + Side Panel (Desktop/Landscape) */}
+      <BottomSheet
+        snap={snap}
+        onSnapChange={setSnap}
+        header={
+          <div className="space-y-2.5">
+            {/* Google Maps Collapsed / Sticky Trip Bar */}
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                aria-label={isHost ? "End trip" : "Leave trip"}
+                onClick={() => (isHost ? setEndConfirmOpen(true) : void handleLeave())}
+                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-surface-dim text-on-surface hover:bg-surface-variant cursor-pointer"
+              >
+                <Icon name="close" className="text-[22px]" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSnap(snap === "peek" ? "half" : "peek")}
+                className="flex-1 min-w-0 text-left px-1 cursor-pointer"
+              >
+                <div className="text-[19px] font-semibold leading-tight text-formation tabular-nums truncate">
+                  {remainingTimeText}
+                </div>
+                <div className="text-[12px] text-on-surface-muted tabular-nums truncate">
+                  {remainingDistText} · {arrivalClockText} · {railVehicles.length} in convoy
+                </div>
+              </button>
+
+              <button
+                type="button"
+                aria-label="Open convoy chat"
+                onClick={() => {
+                  setTab("chat");
+                  setUnreadChat(0);
+                  if (snap === "peek") setSnap("half");
+                }}
+                className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-surface-dim hover:bg-surface-variant text-on-surface cursor-pointer"
+              >
+                <Icon name="chat" className="text-[20px] text-primary" />
+                {unreadChat > 0 && (
+                  <span className="absolute -top-0.5 -right-0.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-[#D93025] px-1 text-[10px] font-bold text-white">
+                    {unreadChat > 9 ? "9+" : unreadChat}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                aria-label="Change driving avatar"
+                onClick={() => setAvatarOpen(true)}
+                className="flex h-12 px-3 shrink-0 items-center gap-1.5 rounded-full bg-surface-dim hover:bg-surface-variant text-[12px] font-medium text-on-surface cursor-pointer"
+              >
+                <Icon name="directions_car" className="text-[18px] text-primary" />
+                <span className="hidden sm:inline">Avatar</span>
+              </button>
+
+              <button
+                type="button"
+                aria-label={snap === "peek" ? "Expand convoy panel" : "Collapse convoy panel"}
+                onClick={() => setSnap(snap === "peek" ? "half" : "peek")}
+                className="lg:hidden sm:[@media(orientation:landscape)_and_(max-height:560px)]:hidden flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-surface-dim text-on-surface hover:bg-surface-variant cursor-pointer"
+              >
+                <Icon name={snap === "peek" ? "keyboard_arrow_up" : "keyboard_arrow_down"} />
+              </button>
+            </div>
+
+            {/* Convoy / Chat / Stops Tabs (collapsed on mobile peek so the Google Maps trip bar stays compact) */}
+            <div
+              className={cn(
+                "grid grid-cols-3 gap-1 rounded-full bg-surface-dim p-1",
+                snap === "peek" &&
+                  "hidden sm:[@media(orientation:landscape)_and_(max-height:560px)]:grid lg:grid",
+              )}
+            >
+              {(["convoy", "chat", "stops"] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => {
+                    setTab(t);
+                    if (snap === "peek") setSnap("half");
+                  }}
+                  className={cn(
+                    "h-9 rounded-full text-[13px] font-medium capitalize transition-colors cursor-pointer",
+                    tab === t ? "bg-surface text-primary shadow-1" : "text-on-surface-muted",
+                  )}
+                >
+                  {t}
+                  {t === "convoy" && isHost && pendingMembers.length > 0 && (
+                    <span className="ml-1.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-drifting px-1 text-[10px] font-bold text-white">
+                      {pendingMembers.length}
+                    </span>
+                  )}
+                  {t === "chat" && unreadChat > 0 && (
+                    <span className="ml-1.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[#D93025] px-1 text-[10px] font-bold text-white">
+                      {unreadChat}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          </div>
+        }
+      >
+        {tab === "convoy" && (
+          <div className="space-y-4">
+            {isHost && pendingMembers.length > 0 && (
+              <div className="rounded-[12px] border border-drifting/50 bg-drifting/10 p-3 space-y-2">
+                <div className="text-[12px] font-medium text-drifting">
+                  Waiting to join mid-trip ({pendingMembers.length})
+                </div>
+                {pendingMembers.map((pm) => (
+                  <div key={pm.userId} className="flex items-center justify-between gap-2">
+                    <VehicleChip
+                      letter={pm.letter}
+                      color={pm.color}
+                      type={pm.vehicleType}
+                      name={pm.displayName}
+                      vehicleLabel={pm.vehicleLabel}
+                      size="sm"
+                    />
+                    <div className="flex gap-1 shrink-0">
+                      <Button
+                        className="h-8 px-3 text-[12px]"
+                        onClick={() => trip.id && void setMemberApproval(trip.id, pm.userId, true)}
+                      >
+                        Approve
+                      </Button>
+                      <Button
+                        variant="text"
+                        className="h-8 px-2 text-[12px] text-separated"
+                        onClick={() => trip.id && void removeMemberRemote(trip.id, pm.userId)}
+                      >
+                        Deny
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+            <ConvoyRail
+              vehicles={railVehicles}
+              totalKm={totalKm}
+              onSelect={() => setCamera("overview")}
+            />
+          </div>
+        )}
+        {tab === "chat" && (
+          <ChatPanel
+            messages={messages}
+            members={members}
+            myId={uid}
+            onSend={(text) => sendMessage(trip.id!, uid, "chat", text)}
+            onNavigateCoords={(coords, senderName) =>
+              void navigateToInApp([coords.lng, coords.lat], `${senderName} (SOS)`, true)
+            }
+          />
+        )}
+        {tab === "stops" && (
+          <StopsPanel
+            stops={stops}
+            isHost={isHost}
+            activeCategory={activeCategory}
+            onSelectCategory={(cat) => void handleCategoryFilter(cat)}
+            onAddStop={(name) =>
+              createStopRemote(
+                trip.id!,
+                name,
+                activeFix ? [activeFix.lng, activeFix.lat] : (activeCoords[0] ?? null),
+              )
+            }
+            onSuggestFromChat={async () => {
+              const r = await suggestStopsRemote(trip.id!);
+              setToast(r.added ? `Added ${r.added} suggested stop(s)` : "No new stops in chat");
+            }}
+            onConfirm={(s) =>
+              confirmStopRemote(
+                trip.id!,
+                s.id,
+                activeFix ? [activeFix.lng, activeFix.lat] : (activeCoords[0] ?? null),
+              )
+            }
+            onDismiss={(s) => dismissStopRemote(trip.id!, s.id)}
+          />
+        )}
+      </BottomSheet>
+
+      {/* Lazy-Loaded 3D Driving Avatar Picker Modal */}
+      {avatarOpen && (
+        <Suspense fallback={null}>
+          <AvatarPicker
+            open={avatarOpen}
+            value={myAvatarValue}
+            onClose={() => setAvatarOpen(false)}
+            onDone={(next) => {
+              setAvatarOpen(false);
+              if (trip.id) {
+                emitAvatarChange(trip.id, next.avatarId, next.colour);
+              }
+              tripStore.updateMe({
+                avatar: { id: next.avatarId, colour: next.colour },
+                vehicleType:
+                  next.avatarId === "scooter" || next.avatarId === "motorbike" ? "bike" : "car",
+              });
+              setToast("Driving avatar updated");
+            }}
+          />
+        </Suspense>
+      )}
+
+      {/* Host Leave or End Trip Confirm Modal */}
+      <Modal
+        open={endConfirmOpen}
+        onClose={() => setEndConfirmOpen(false)}
+        title="End convoy trip?"
+        actions={
+          <>
+            <Button variant="text" onClick={() => setEndConfirmOpen(false)}>
+              Cancel
+            </Button>
+            {members.filter((m) => m.userId !== uid).length > 0 && (
+              <Button
+                variant="tonal"
+                onClick={() => {
+                  setEndConfirmOpen(false);
+                  void handleLeave();
+                }}
+              >
+                Leave & pass host
+              </Button>
+            )}
+            <Button variant="danger" onClick={() => void handleEndTrip()}>
+              End for everyone
+            </Button>
+          </>
+        }
+      >
+        Ending the trip deletes all shared GPS positions immediately and moves everyone to the
+        summary screen.
+      </Modal>
+
+      {/* Full-Screen SOS Overlay */}
+      {activeSos && (
+        <SosOverlay
+          senderName={activeSos.senderName}
+          body={activeSos.body}
+          coords={activeSos.coords}
+          {...(sosDistanceLabel ? { distanceLabel: sosDistanceLabel } : {})}
+          onNavigateInApp={(coords) =>
+            void navigateToInApp([coords.lng, coords.lat], `${activeSos.senderName} (SOS)`, true)
+          }
+          onViewOnMap={(coords) => {
+            setFocusTarget({ lng: coords.lng, lat: coords.lat, key: Date.now() });
+            setActiveSos(null);
+            setToast(`Showing ${activeSos.senderName}'s SOS location on map`);
+          }}
+          onAcknowledge={() => setActiveSos(null)}
+        />
+      )}
+
+      {/* Mid-trip Invite QR Modal */}
+      <Modal
+        open={inviteOpen}
+        onClose={() => setInviteOpen(false)}
+        title="Join this live convoy"
+        actions={
+          <>
+            <Button
+              variant="tonal"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(inviteUrl);
+                  setToast("Invite link copied");
+                } catch {
+                  setToast("Copy failed");
+                }
+              }}
+            >
+              Copy link
+            </Button>
+            <Button onClick={() => setInviteOpen(false)}>Done</Button>
+          </>
+        }
+      >
+        <div className="flex flex-col items-center gap-3 py-2">
+          <div className="rounded-[12px] bg-white p-4 shadow-1">
+            <QRCodeSVG value={inviteUrl} size={184} />
+          </div>
+          <div className="font-mono text-[20px] font-medium tracking-[0.2em] text-on-surface">
+            {trip.inviteCode}
+          </div>
+          <p className="text-[12px] text-on-surface-muted text-center">
+            Another driver can scan this code right now to join mid-trip.
+          </p>
+        </div>
+      </Modal>
+
+      {scanOpen && (
+        <Suspense fallback={null}>
+          <QrScannerModal
+            open={scanOpen}
+            onClose={() => setScanOpen(false)}
+            onScan={(code) => {
+              setScanOpen(false);
+              navigate(`/join/${encodeURIComponent(code)}`);
+            }}
+          />
+        </Suspense>
+      )}
+
+      <Toast message={toast} onClose={() => setToast(null)} />
+    </div>
+  );
+}

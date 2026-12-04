@@ -1,309 +1,250 @@
-# Trip Mode - frontend.md
+# Trip Mode — Frontend Guide (React + Vite + Tailwind v4 + MapLibre)
 
-Frontend architecture, stack, and implementation guidance. Read together with `design.md` (visuals), `database.md` (data), and `security.md`.
-
----
-
-## 1. Recommended stack
-
-| Layer                 | Choice                                                                                                                  | Why                                                                          |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| App framework         | React Native + Expo (development builds) + TypeScript                                                                   | One codebase for Android and iOS; closest to the web skills you already have |
-| Navigation            | Expo Router                                                                                                             | File-based, deep links for invite URLs                                       |
-| Animation             | React Native Reanimated + Gesture Handler                                                                               | UI-thread animation for markers, sheets, rail                                |
-| Bottom sheet          | @gorhom/bottom-sheet                                                                                                    | Spring snap points, gesture-aware                                            |
-| Map                   | MapLibre React Native (prototype) behind a `MapProvider` interface; Google Maps SDK implementation for the Google pitch | Open and free for the prototype; swappable                                   |
-| Routing / ETA         | Server-side via Google Routes API, or OSRM/Valhalla for free prototype                                                  | Keeps keys off the client                                                    |
-| State                 | Zustand (client state) + TanStack Query (server state)                                                                  | Small, predictable                                                           |
-| Realtime              | WebSocket (native) with reconnect logic                                                                                 | Positions and events                                                         |
-| Voice (push-to-talk)  | LiveKit (WebRTC)                                                                                                        | Low-latency audio rooms                                                      |
-| Storage               | expo-secure-store (tokens), MMKV (cache)                                                                                |                                                                              |
-| Forms and validation  | react-hook-form + zod                                                                                                   | Shared schemas with backend                                                  |
-| i18n                  | i18next (English, Hindi first)                                                                                          |                                                                              |
-| Testing               | Jest, React Native Testing Library, Maestro (E2E)                                                                       |                                                                              |
-| Crash and performance | Sentry                                                                                                                  |                                                                              |
-
-**Web companion (optional, later):** a Next.js page for invite links (`/t/:code`) that shows trip info and opens the app or store.
-
-**Alternative:** Flutter is equally valid if you prefer it. Everything below is stack-agnostic except code snippets.
+> Visual rules live in DESIGN.md. API/socket contracts live in BACKEND.md. This file is the build plan.
 
 ---
 
-## 2. Project structure
+## 1. Packages
 
-```
-trip-mode/
-  app/                      # Expo Router screens
-    (auth)/
-    (tabs)/index.tsx        # Home
-    trip/create/            # step-1 destination, step-2 route, step-3 rules
-    trip/[id]/lobby.tsx
-    trip/[id]/live.tsx      # Active trip (map + sheet)
-    trip/[id]/summary.tsx
-    join/[code].tsx         # Invite deep link
-  src/
-    design/                 # tokens.ts, theme.ts, typography.ts, motion.ts
-    components/
-      map/                  # VehicleMarker, RouteLayer, MapProvider
-      convoy/               # ConvoyRail, GapBracket, MemberRow
-      comms/                # PushToTalk, QuickAlertGrid, ChatList
-      common/               # Button, Chip, Sheet, Toast, Icon
-    features/
-      auth/ trips/ members/ location/ alerts/ chat/ voice/ sos/
-    services/
-      api.ts                # REST client
-      realtime.ts           # WebSocket client
-      location.ts           # GPS pipeline
-      voice.ts              # LiveKit wrapper
-    stores/                 # zustand slices
-    lib/                    # geo.ts (haversine, route progress), time.ts, logger.ts
-    i18n/
-  assets/fonts/ icons/ map-style/
+```bash
+npm i react react-dom react-router-dom maplibre-gl socket.io-client zustand qrcode.react \
+      @turf/nearest-point-on-line @turf/helpers @turf/length @turf/along @turf/bbox clsx
+npm i -D vite @vitejs/plugin-react typescript tailwindcss @tailwindcss/vite vitest @testing-library/react jsdom eslint
 ```
 
+| Package | Why |
+|---|---|
+| `maplibre-gl` | Free, open-source vector map (no Google/Mapbox bill) |
+| `zustand` | Small global store (`tripStore`) without Redux boilerplate |
+| `@turf/*` | Along-route distance, demo simulator, fit bounds |
+| `qrcode.react` | Lobby QR modal |
+
 ---
 
-## 3. Design tokens in code
+## 2. Vite Config
 
 ```ts
-// src/design/tokens.ts
-export const palette = {
-  light: {
-    surfaceBase: "#F7F5F0",
-    surfaceRaised: "#FFFFFF",
-    surfaceSunken: "#EDEAE2",
-    inkPrimary: "#16201B",
-    inkSecondary: "#4F5B54",
-    inkTertiary: "#7B867F",
-    lineSubtle: "#E1DDD2",
-    brand: "#1B5A47",
-    onBrand: "#F7F5F0",
-    leading: "#1E7A4F",
-    caution: "#B7700A",
-    alert: "#B3361B",
-    info: "#2F5D8C",
-  },
-  dark: {
-    surfaceBase: "#111613",
-    surfaceRaised: "#1A211D",
-    surfaceSunken: "#0C100E",
-    inkPrimary: "#ECEFEA",
-    inkSecondary: "#A9B3AC",
-    inkTertiary: "#76817A",
-    lineSubtle: "#2A332E",
-    brand: "#5FBF9D",
-    onBrand: "#0C100E",
-    leading: "#6FCB93",
-    caution: "#E0A13B",
-    alert: "#EE7B62",
-    info: "#7FA6D1",
-  },
-} as const;
-
-export const vehicleColors = [
-  "#E69F00",
-  "#56B4E9",
-  "#009E73",
-  "#F0E442",
-  "#0072B2",
-  "#CC79A7",
-  "#9C6B30",
-  "#5B6770",
-] as const;
-
-export const motion = {
-  ease: [0.2, 0, 0, 1] as const,
-  markerMs: 1000,
-  railMs: 400,
-  sheetSpring: { stiffness: 300, damping: 30 },
-  bannerInMs: 220,
-  bannerOutMs: 160,
-  screenMs: 280,
-};
-```
-
-Never hard-code a color or duration in a component. Lint rule: ban hex literals outside `design/`.
-
----
-
-## 4. Realtime protocol (client view)
-
-Single WebSocket per active trip: `wss://api.example.com/v1/trips/:id/stream?token=<short-lived>`.
-
-**Client to server**
-
-| Event           | Payload                                           |
-| --------------- | ------------------------------------------------- |
-| `loc.update`    | `{ lat, lng, speed, heading, accuracy, ts, seq }` |
-| `alert.send`    | `{ type, note? }`                                 |
-| `chat.send`     | `{ text, clientId }`                              |
-| `ack`           | `{ alertId }`                                     |
-| `sos.trigger`   | `{ lat, lng }`                                    |
-| `presence.ping` | `{}` every 20 s                                   |
-
-**Server to client**
-
-| Event                          | Payload                                                                                      |
-| ------------------------------ | -------------------------------------------------------------------------------------------- |
-| `snapshot`                     | Full state on connect: members, positions, route, rules                                      |
-| `members.positions`            | Batched array of `{ memberId, lat, lng, speed, heading, ts, routeProgressM }`, max 1 per 1 s |
-| `convoy.metrics`               | `{ leaderId, gaps: [{ memberId, gapM, status }] }`                                           |
-| `alert.new` / `alert.ack`      | Alert objects                                                                                |
-| `chat.new`                     | Message object                                                                               |
-| `member.joined / left / stale` | Presence events                                                                              |
-| `trip.ended`                   | Reason                                                                                       |
-
-Design notes:
-
-- The server batches positions at 1 Hz; client never receives raw per-device streams.
-- `seq` and `ts` allow dropping out-of-order updates.
-- On reconnect, request `snapshot` and replay missed `alert` and `chat` events by last-seen id.
-
-```ts
-// src/services/realtime.ts (simplified)
-export function createTripSocket(tripId: string, getToken: () => Promise<string>) {
-  let ws: WebSocket | null = null;
-  let attempt = 0;
-  const listeners = new Set<(e: ServerEvent) => void>();
-
-  async function connect() {
-    const token = await getToken();
-    ws = new WebSocket(`${WS_URL}/v1/trips/${tripId}/stream?token=${token}`);
-    ws.onopen = () => {
-      attempt = 0;
-    };
-    ws.onmessage = (m) => listeners.forEach((l) => l(JSON.parse(m.data)));
-    ws.onclose = () => {
-      const delay = Math.min(1000 * 2 ** attempt++, 15000) + Math.random() * 500; // backoff + jitter
-      setTimeout(connect, delay);
-    };
-  }
-  connect();
-  return {
-    send: (type: string, payload: unknown) =>
-      ws?.readyState === 1 && ws.send(JSON.stringify({ type, payload })),
-    subscribe: (fn: (e: ServerEvent) => void) => {
-      listeners.add(fn);
-      return () => listeners.delete(fn);
+// vite.config.ts
+export default defineConfig({
+  plugins: [react(), tailwindcss()],
+  server: {
+    proxy: {
+      '/api': 'http://localhost:5000',
+      '/socket.io': { target: 'http://localhost:5000', ws: true },
     },
-    close: () => {
-      ws?.close();
-    },
-  };
-}
+    allowedHosts: ['.trycloudflare.com'], // for phone testing over HTTPS tunnel (§9)
+  },
+});
 ```
 
----
-
-## 5. Location pipeline
-
-Goals: accurate enough for convoy gaps, light on battery and data.
-
-- Use `expo-location` foreground service on Android (persistent notification: "Trip Mode is sharing your location") and background updates on iOS.
-- **Adaptive sampling:**
-  - Moving above 20 km/h: every 2 s
-  - 5-20 km/h: every 4 s
-  - Stationary: every 15 s (heartbeat)
-- Send only if moved more than 8 m or heading changed more than 15 degrees, or heartbeat due.
-- Filter: drop fixes with accuracy worse than 50 m; apply a light Kalman or exponential smoothing for display only.
-- Batch and compress payloads; keep each message under 200 bytes.
-- Show a persistent in-app "Sharing location" indicator and a one-tap "Pause sharing" (see security.md).
-- Handle permission states explicitly: denied, while-in-use only, always. Explain why "always" is needed with a pre-permission screen.
+`.env` (frontend): `VITE_API_URL=` (empty in dev → uses proxy; set to the Render URL in production).
 
 ---
 
-## 6. Rendering moving vehicles smoothly
+## 3. Folder Structure
 
-Raw GPS jumps; users should see continuous motion.
+```text
+src/
+├── main.tsx
+├── router.tsx
+├── styles.css                  # @import "tailwindcss"; @theme { tokens from DESIGN.md }
+├── lib/
+│   ├── api.ts                  # fetch wrapper: base URL, Bearer token, JSON, error → ApiError
+│   ├── auth.ts                 # ensureGuest(), getToken(), signInAdmin()
+│   ├── socket.ts               # singleton socket, connect(token), typed emit/on helpers
+│   ├── trip-sync.ts            # hooks: useMembers, useTripStatus, usePositions, useMessages, useStops...
+│   ├── geo.ts                  # haversine, formatKm, formatDuration
+│   ├── convoy.ts               # alongKm projection + status (mirror of server lib/convoy.js)
+│   ├── nav.ts                  # GPS watcher, wake lock, demo simulator
+│   ├── sos.ts                  # SOS raise/resolve + Google Maps deep link
+│   └── ptt.ts                  # MediaRecorder capture + playback queue
+├── store/
+│   └── tripStore.ts            # zustand: trip, me, members, positions, messages, stops, summary
+├── components/
+│   ├── UI.tsx                  # Button, Card, Input, Badge, VehicleChip, Segmented, Icon, Chip, Modal, Toast
+│   ├── Layout.tsx              # AppBar, theme toggle, announcement banner, offline banner
+│   ├── ConvoyMap.tsx           # MapLibre wrapper
+│   ├── BottomSheet.tsx         # 3 snap points; on ≥1024px renders as side panel
+│   ├── ConvoyRail.tsx
+│   ├── ChatPanel.tsx
+│   ├── StopsPanel.tsx
+│   ├── QuickAlerts.tsx
+│   ├── SosButton.tsx / SosOverlay.tsx
+│   └── PttButton.tsx
+└── pages/                      # 7 pages
+```
 
-1. Maintain a per-vehicle buffer of the last 3 positions.
-2. Snap to the route polyline when within 30 m (map-matching light), else show raw position with an "off route" ring.
-3. Animate between known positions over 1000 ms; if a tick is late, dead-reckon for up to 3 s using speed and heading, then freeze and mark stale.
-4. Heading: interpolate via shortest-arc.
+Rule: **pages compose components; components never call `api.ts` directly** — they get data via hooks from `trip-sync.ts`. Keeps pages testable and logic in one place.
 
+---
+
+## 4. Core Libraries — Responsibilities
+
+### 4.1 `api.ts`
 ```ts
-// src/lib/geo.ts
-export function shortestArc(from: number, to: number) {
-  const d = ((to - from + 540) % 360) - 180;
-  return from + d;
-}
-
-export function lerpLatLng(a: LatLng, b: LatLng, t: number): LatLng {
-  return { lat: a.lat + (b.lat - a.lat) * t, lng: a.lng + (b.lng - a.lng) * t };
-}
+export async function api<T>(path: string, opts: RequestInit = {}): Promise<T>
 ```
+- Prefix `import.meta.env.VITE_API_URL ?? ''`.
+- Attach `Authorization: Bearer ${getToken()}`.
+- On 401 → clear token, call `ensureGuest()` once, retry once.
+- Throw `ApiError {status, code, message}` — pages show `message` in an inline error banner.
 
-For many markers use a single GeoJSON source with data-driven symbol layers instead of one native view per marker where possible; keep animated custom views to the user's own vehicle and the focused vehicle.
+Exports: `createTripRemote, invitePreview, joinTripRemote, getTrip, updateTripRemote, setMemberApproval, removeMember, setReady, fetchMessages, addStop, endTripRemote, getSummary, deleteTripData, searchPlaces, fetchRoutes, adminOverview, publishAnnouncement`.
 
----
+### 4.2 `socket.ts`
+- One socket for the whole app: `io(API_URL, { auth: { token }, transports: ['websocket'] , autoConnect: false })`.
+- On `connect` (and every **reconnect**) re-emit `trip:join` for the current trip — otherwise users silently drop out of the room after a network blip.
+- Expose `connectionState` (connected / reconnecting / offline) to the store for the banner.
 
-## 7. Convoy logic on the client
+### 4.3 `tripStore.ts` (zustand)
+State: `trip, me, members (Record<id,Member>), positions (Record<memberId,Pos>), messages[], stops[], summary, activeSos, mode ('gps'|'demo')`.
+Persist **only** `{tripId, memberId, tripName, status}` to `localStorage` key `tripmode.active` (for the Home rejoin banner). Saved trips: `tripmode.saved` (array of summaries).
 
-The authoritative metrics come from the server (`convoy.metrics`). The client only presents them, but must render sensible output offline:
+### 4.4 `trip-sync.ts` hooks
+| Hook | Does |
+|---|---|
+| `useRestoreTrip()` | On app load, reads `tripmode.active`, fetches `GET /trips/:id`, routes to the right page by status |
+| `useMembers()` | Initial fetch + listens `member:*` |
+| `useTripStatus()` | Listens `trip:status`; on `live` → navigate `/trip`; on `ended` → store summary, navigate `/summary` |
+| `usePositions()` | Listens `position:updated`, writes to store |
+| `usePublishPosition(enabled)` | Starts GPS or demo source (from `nav.ts`), emits `position:update` (throttled) |
+| `useMessages()` | Paginated history + `chat:new` / `alert:new` |
+| `useStops()` | `stop:new` / `stop:updated` |
+| `useVoiceBroadcast()` | PTT send + receive queue |
+| `useAnnouncements()` | `/api/announcements/active` + `announcement:new` |
 
-- `routeProgressM` per member = distance along the agreed route polyline.
-- Leader = highest `routeProgressM`.
-- Gap = leader progress minus member progress (along route, not straight line).
-- Status thresholds from trip rules: `following` (gap below threshold), `behind` (above), `stopped` (speed under 2 km/h for 3 min), `offroute` (more than 150 m from route for 30 s), `stale` (no update for 15 s), `offline` (60 s).
+### 4.5 `nav.ts` — GPS + Demo
+**Real GPS:**
+```ts
+navigator.geolocation.watchPosition(cb, err, { enableHighAccuracy: true, maximumAge: 2000, timeout: 15000 });
+```
+- Emit when ≥ 2s since last emit **or** moved ≥ 20m; heartbeat at least every 15s when stationary.
+- Drop fixes with `accuracy > 100`.
+- `speed` from API is m/s and often `null` → compute from consecutive fixes if null.
+- Request **Screen Wake Lock** (`navigator.wakeLock.request('screen')`) while on `/trip`; re-request on `visibilitychange`.
 
-Keep this logic in `lib/convoy.ts` as pure functions with unit tests.
+**Demo simulator:** walks along the route geometry using `@turf/along` at a configurable speed (40–90 km/h with ±10% noise) and emits the same payload shape. Each tab can be a different simulated vehicle → you can test a full convoy on one laptop.
 
----
+### 4.6 `convoy.ts`
+Same math as backend §9 (project to route → `alongKm` → gap to leader → status). Server is source of truth; client uses it only for instant optimistic UI of *your own* marker.
 
-## 8. Screens implementation notes
-
-- **Live screen** composition: `<MapView>` fills the screen; `<ConvoySheet>` (bottom sheet) overlays; `<ActionBar>` is fixed above the safe area; `<AlertBanner>` is a top overlay with `pointerEvents="box-none"`.
-- Keep the live screen free of re-renders from non-visible data: select narrow slices from Zustand; memoize markers by `memberId` and quantized position.
-- **Invite deep links:** `https://app.example.com/t/ABC123` handled via universal links and app links; fall back to web page that shows trip preview and store buttons. Deferred deep linking to carry the code through install.
-- **Push-to-talk:** press and hold to publish mic track to the LiveKit room; release to mute. Duck navigation voice during talk. Show speaker identity chip on the map while someone talks.
-- **Chat:** optimistic send with `clientId`, list virtualization (FlashList), no emoji picker.
-- **Offline:** cache last snapshot in MMKV; show "Reconnecting" banner; queue alerts for up to 30 s, then drop with a notice.
-
----
-
-## 9. Performance budgets
-
-| Metric                               | Target                                                   |
-| ------------------------------------ | -------------------------------------------------------- |
-| Cold start to interactive            | Under 2.5 s on a mid-range Android                       |
-| Live screen frame rate               | 60 fps with 10 vehicles                                  |
-| JS thread busy time during live trip | Under 25%                                                |
-| Battery drain during a 2 h trip      | Under 12% (screen on, navigating)                        |
-| Data usage per hour                  | Under 15 MB excluding voice                              |
-| Voice latency (PTT)                  | Under 400 ms mouth to ear                                |
-| Bundle                               | Fonts subset to Latin and Devanagari; images as WebP/SVG |
-
----
-
-## 10. Testing plan
-
-- **Unit:** geo math, convoy status, reducers, zod schemas.
-- **Component:** ConvoyRail layout with 2, 5, 10 vehicles; text scaling to 130%.
-- **Simulation harness:** a script that replays recorded GPX tracks for N virtual vehicles over the WebSocket, so you can demo and test without driving. Include scenarios: vehicle falls behind, takes an alternate route, loses signal, stops.
-- **E2E (Maestro):** create trip, join via link, send alert, end trip.
-- **Field test:** two phones in a real drive before any demo; log battery and dropped updates.
-
----
-
-## 11. Accessibility and localization
-
-- Every interactive element has `accessibilityLabel` and role; markers announce position relative to leader.
-- Respect `AccessibilityInfo.isReduceMotionEnabled()`.
-- Strings in i18n files only; support Hindi layout and number formats; no string concatenation for sentences.
+### 4.7 `ptt.ts`
+- `MediaRecorder` with first supported of `audio/webm;codecs=opus`, `audio/mp4` (Safari).
+- Hard stop at 10s. Send `ArrayBuffer` via `ptt:clip`.
+- Receiving: queue clips, play sequentially with `new Audio(URL.createObjectURL(new Blob([buf], {type: mime})))`, revoke URL after `ended`.
+- Browsers block autoplay until a user gesture — unlock audio on the first tap on `/trip` (play a silent clip).
 
 ---
 
-## 12. Build order (summary)
+## 5. `ConvoyMap.tsx` API
 
-1. Tokens, typography, base components, theme switching
-2. Auth, onboarding, permissions
-3. Create trip and invite
-4. Live map with simulated positions
-5. Real location pipeline plus WebSocket
-6. Convoy rail and metrics
-7. Alerts, chat, PTT
-8. SOS, summary, polish and motion pass
-9. Accessibility and performance pass
-10. Field test, demo video
+```tsx
+<ConvoyMap
+  mode="preview" | "live"
+  route={GeoJSON.LineString}
+  alternatives?={GeoJSON.LineString[]}
+  onSelectAlternative?={(i) => void}
+  vehicles?={VehicleMarker[]}      // {id, lat, lng, heading, color, status, label, isMe, accuracyM, online}
+  stops?={Stop[]}
+  camera="follow" | "overview" | "free"
+  meId?={string}
+  interactive?={boolean}
+/>
+```
+Implementation rules:
+- Create map once in `useEffect` with `useRef`; **never re-create on prop change** — update sources with `map.getSource(id).setData()`.
+- Route + casing + alternatives = GeoJSON `line` layers (styles in DESIGN.md §4.8).
+- Vehicles = HTML `maplibregl.Marker` elements (easy styling, ≤ 12 vehicles so performance is fine). Interpolate position between updates with `requestAnimationFrame`.
+- `follow`: `easeTo({center: me, bearing: heading, zoom: 15})` on each fix; user drag → switch to `free`, show recenter FAB.
+- `overview`: `fitBounds(bbox(all vehicles + destination), {padding: 80})`.
+- Clean up with `map.remove()` on unmount.
+- Map style URL from DESIGN.md §6; swap style on theme change with `map.setStyle()` and re-add layers on `style.load`.
 
-See `prompt.md` for ready-to-use prompts per phase.
+---
+
+## 6. Page Build Steps (in order)
+
+Each step: build → run → tick the acceptance checks → commit.
+
+### F0 — Foundation
+- Tailwind v4 tokens in `styles.css` (`@theme`), fonts + Material Symbols in `index.html`, dark-mode init script.
+- `UI.tsx`, `Layout.tsx`, `BottomSheet.tsx`, `ConvoyMap.tsx` (preview mode only).
+- ✅ A `/dev` route (dev-only) renders every component in light + dark.
+
+### F1 — Home `/`
+- `ensureGuest()` on mount; rejoin banner from `tripmode.active`; code input (6 boxes, paste support, uppercase); saved trips from `tripmode.saved`.
+- ✅ Fresh browser gets a token in localStorage. Typing a code navigates to `/join/:code`.
+
+### F2 — Create `/create`
+- 3-step stepper (DESIGN.md §5.2). Search inputs debounce 350ms → `searchPlaces`. When both set → `fetchRoutes` → render alternatives, select one.
+- "Use my location" → reverse fill origin with coordinates label "Current location".
+- Submit → `createTripRemote` → save `tripmode.active` → navigate `/lobby`.
+- ✅ Route draws, alternatives selectable, trip created, host is member A.
+
+### F3 — Join `/join/:code`
+- `invitePreview` → preview card or invalid state (404/410). Taken colors disabled. Consent checkbox required.
+- ✅ Second browser (incognito) joins; host lobby updates live.
+
+### F4 — Lobby `/lobby`
+- Invite code + copy + Web Share + QR modal (`qrcode.react` with join URL).
+- Live member list (`useMembers`), host approve/remove, member ready toggle.
+- Host "Start" → `updateTripRemote({status:'live'})`. Everyone navigates via `useTripStatus`.
+- ✅ Approval mode "host" shows pending member; approving updates both screens; Start moves all tabs to `/trip`.
+
+### F5 — Live Trip `/trip` (biggest page — split into sub-steps)
+1. Full-screen map + route + my marker (GPS/demo switch).
+2. Other vehicles via `usePositions`, ConvoyRail with status/gaps.
+3. Quick alerts chips + incoming alert banner (sound + vibrate).
+4. Chat tab.
+5. Stops tab (suggest current location / tap map; vote; accept by host).
+6. SOS (long-press) + SosOverlay for receivers.
+7. PTT button.
+8. Host End (confirm dialog) / member Leave.
+- ✅ With 3 demo tabs: statuses change correctly when you slow one vehicle; chat/alerts/SOS/PTT reach all tabs; End moves all to `/summary`.
+
+### F6 — Summary `/summary`
+- Reads summary from store (or `getSummary` if refreshed). Save → push to `tripmode.saved`, clear `tripmode.active`. Delete data (host) → `deleteTripData`.
+- ✅ Numbers match what happened in demo run.
+
+### F7 — Admin `/admin`
+- `signInAdmin` → token in **sessionStorage** (not localStorage). KPI cards, recent trips, announcement composer.
+- ✅ Published announcement appears as banner in other tabs instantly.
+
+---
+
+## 7. Routing (`router.tsx`)
+
+```tsx
+/            HomePage
+/create      CreateTripPage
+/join/:code  JoinTripPage
+/lobby       LobbyPage      (guard: active trip, status lobby)
+/trip        LiveTripPage   (guard: active trip, status live)
+/summary     SummaryPage    (guard: summary in store or tripmode.active ended)
+/admin       AdminPage
+*            NotFound → link home
+```
+Guards redirect to `/` with a toast if state is missing. Lazy-load `LiveTripPage`, `CreateTripPage` and `AdminPage` (`React.lazy`) — MapLibre is large; keep Home fast.
+
+---
+
+## 8. Quality Gates
+- `npm run typecheck` — no `any` in `lib/` and `store/`.
+- `npm test` — unit tests for `convoy.ts` (status thresholds), `geo.ts`, `api.ts` retry logic, simulator.
+- Lighthouse mobile on Home: Performance ≥ 85, Accessibility ≥ 95.
+
+---
+
+## 9. Testing on a Real Phone (important)
+
+Browsers only allow GPS, microphone and wake lock on **HTTPS** (or `localhost`). Opening `http://192.168.x.x:5173` on your phone **will not get location**.
+
+Free fix — Cloudflare quick tunnel:
+```bash
+# install cloudflared once (Windows: winget install Cloudflare.cloudflared)
+cloudflared tunnel --url http://localhost:5173
+```
+Open the printed `https://xxxx.trycloudflare.com` URL on your phone. The Vite proxy forwards `/api` and `/socket.io` to your backend.
+
+### Known browser limitation — tell users
+Mobile browsers pause GPS when the screen locks or the tab goes to background. Wake Lock keeps the screen on while the app is open. Real background tracking needs a native wrapper (e.g., Capacitor) — a later phase, not v1.

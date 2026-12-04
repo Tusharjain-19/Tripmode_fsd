@@ -25,6 +25,15 @@ export function haversineDistanceM(lat1: number, lon1: number, lat2: number, lon
   return R * c;
 }
 
+export function bearingDeg(lon1: number, lat1: number, lon2: number, lat2: number): number {
+  const p1 = (lat1 * Math.PI) / 180;
+  const p2 = (lat2 * Math.PI) / 180;
+  const dl = ((lon2 - lon1) * Math.PI) / 180;
+  const y = Math.sin(dl) * Math.cos(p2);
+  const x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl);
+  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+}
+
 /** Adaptive sampling interval based on vehicle speed (frontend.md §5) */
 export function getAdaptiveIntervalMs(speedMs: number | null): number {
   if (speedMs === null) return 4000;
@@ -67,10 +76,13 @@ export function useGeolocation() {
   const [rawFix, setRawFix] = useState<GeoFix | null>(null);
   const [publishedFix, setPublishedFix] = useState<GeoFix | null>(null);
   const [isPaused, setIsPaused] = useState(false);
+  const [compassHeading, setCompassHeading] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const watchId = useRef<number | null>(null);
   const lastPublished = useRef<GeoFix | null>(null);
+  const lastAccepted = useRef<GeoFix | null>(null);
+  const lastCompassRef = useRef<{ deg: number; at: number } | null>(null);
   const isPausedRef = useRef(false);
   isPausedRef.current = isPaused;
 
@@ -94,57 +106,134 @@ export function useGeolocation() {
     setState("asking");
     stop();
 
-    watchId.current = navigator.geolocation.watchPosition(
-      (p) => {
-        setState("granted");
-        setError(null);
+    const acceptPosition = (p: GeolocationPosition) => {
+      setState("granted");
+      setError(null);
 
-        // Stationary deadband: GPS noise when stopped (< 0.5 m/s or ~1.8 km/h) clamped to 0
-        const rawSpeed = p.coords.speed;
-        const filteredSpeed = rawSpeed !== null && rawSpeed > 0.5 ? rawSpeed : 0;
+      // Stationary deadband: GPS noise when stopped (< 0.5 m/s or ~1.8 km/h) clamped to 0
+      const rawSpeed = p.coords.speed;
+      const filteredSpeed = rawSpeed !== null && rawSpeed > 0.5 ? rawSpeed : 0;
 
-        const currentFix: GeoFix = {
-          lng: p.coords.longitude,
-          lat: p.coords.latitude,
-          speedMs: filteredSpeed,
-          heading: p.coords.heading,
-          accuracyM: p.coords.accuracy,
-          at: p.timestamp || Date.now(),
-        };
+      // Derive real travel direction from browser GPS course or consecutive movement > 4 m
+      const prevAcc = lastAccepted.current;
+      let resolvedHeading =
+        p.coords.heading !== null && Number.isFinite(p.coords.heading) ? p.coords.heading : null;
+      if (resolvedHeading === null && prevAcc) {
+        const movedM = haversineDistanceM(
+          prevAcc.lat,
+          prevAcc.lng,
+          p.coords.latitude,
+          p.coords.longitude,
+        );
+        if (movedM >= 4) {
+          resolvedHeading = Math.round(
+            bearingDeg(prevAcc.lng, prevAcc.lat, p.coords.longitude, p.coords.latitude),
+          );
+        } else if (prevAcc.heading !== null) {
+          resolvedHeading = prevAcc.heading;
+        }
+      }
 
-        setRawFix(currentFix);
+      const currentFix: GeoFix = {
+        lng: p.coords.longitude,
+        lat: p.coords.latitude,
+        speedMs: filteredSpeed,
+        heading: resolvedHeading,
+        accuracyM: Math.round(p.coords.accuracy),
+        at: p.timestamp || Date.now(),
+      };
 
-        // Filter: drop fixes with accuracy worse than 50 m (frontend.md §5)
-        if (currentFix.accuracyM <= 50) {
-          setFix(currentFix);
+      setRawFix(currentFix);
 
-          // Check if adaptive transmission criteria are met
-          if (shouldTransmitFix(lastPublished.current, currentFix)) {
-            lastPublished.current = currentFix;
-            if (!isPausedRef.current) {
-              setPublishedFix(currentFix);
-            }
+      // Accept real fixes up to 2500m (covers desktop Wi-Fi & indoor phones cleanly); drop extreme >2.5km noise
+      if (currentFix.accuracyM <= 2500) {
+        lastAccepted.current = currentFix;
+        setFix(currentFix);
+
+        if (
+          shouldTransmitFix(lastPublished.current, {
+            ...currentFix,
+            accuracyM: Math.min(45, currentFix.accuracyM),
+          })
+        ) {
+          lastPublished.current = currentFix;
+          if (!isPausedRef.current) {
+            setPublishedFix(currentFix);
           }
         }
-      },
-      (e) => {
-        if (e.code === e.PERMISSION_DENIED) {
-          setState("denied");
-          setError(
-            "Location permission was denied. Allow it in your browser settings, then try again.",
-          );
-          stop();
-        } else {
-          setError(
-            e.code === e.TIMEOUT
-              ? "Waiting for a GPS signal."
-              : "Location is unavailable right now.",
-          );
-        }
-      },
-      { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 },
-    );
+      }
+    };
+
+    const handleGeoError = (e: GeolocationPositionError) => {
+      if (e.code === e.PERMISSION_DENIED) {
+        setState("denied");
+        setError(
+          "Location permission was denied. Allow it in your browser settings, then try again.",
+        );
+        stop();
+      } else {
+        setError(
+          e.code === e.TIMEOUT ? "Waiting for a GPS signal." : "Location is unavailable right now.",
+        );
+      }
+    };
+
+    // Request iOS compass permission safely during the user gesture if available
+    const devOri =
+      typeof DeviceOrientationEvent !== "undefined"
+        ? (DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<string> })
+        : null;
+    if (devOri && typeof devOri.requestPermission === "function") {
+      void devOri.requestPermission().catch(() => undefined);
+    }
+
+    // Fast coarse lock first so laptop/Wi-Fi users get their real position within < 500 ms
+    navigator.geolocation.getCurrentPosition(acceptPosition, () => undefined, {
+      enableHighAccuracy: false,
+      maximumAge: 10000,
+      timeout: 5000,
+    });
+
+    watchId.current = navigator.geolocation.watchPosition(acceptPosition, handleGeoError, {
+      enableHighAccuracy: true,
+      maximumAge: 2000,
+      timeout: 20000,
+    });
   }, [stop]);
+
+  // Live mobile magnetometer / compass heading while active so stationary bikes/phones face real direction
+  useEffect(() => {
+    if (typeof window === "undefined" || state === "denied" || state === "unavailable") return;
+
+    const onOrientation = (ev: DeviceOrientationEvent) => {
+      const webkit = (ev as DeviceOrientationEvent & { webkitCompassHeading?: number })
+        .webkitCompassHeading;
+      let deg: number | null = null;
+      if (typeof webkit === "number" && Number.isFinite(webkit)) {
+        deg = ((webkit % 360) + 360) % 360;
+      } else if (ev.absolute && typeof ev.alpha === "number" && Number.isFinite(ev.alpha)) {
+        const screenAngle = window.screen?.orientation?.angle ?? 0;
+        deg = (((360 - ev.alpha + screenAngle) % 360) + 360) % 360;
+      }
+      if (deg === null) return;
+
+      const now = Date.now();
+      const prev = lastCompassRef.current;
+      const delta = prev ? Math.abs(((deg - prev.deg + 540) % 360) - 180) : 999;
+      if (!prev || (now - prev.at >= 140 && delta >= 3)) {
+        const rounded = Math.round(deg);
+        lastCompassRef.current = { deg: rounded, at: now };
+        setCompassHeading(rounded);
+      }
+    };
+
+    window.addEventListener("deviceorientationabsolute", onOrientation as EventListener);
+    window.addEventListener("deviceorientation", onOrientation);
+    return () => {
+      window.removeEventListener("deviceorientationabsolute", onOrientation as EventListener);
+      window.removeEventListener("deviceorientation", onOrientation);
+    };
+  }, [state]);
 
   useEffect(() => stop, [stop]);
 
@@ -152,6 +241,7 @@ export function useGeolocation() {
     state,
     fix,
     rawFix,
+    compassHeading,
     publishedFix: isPaused ? null : publishedFix,
     isPaused,
     isSharing: state === "granted" && !isPaused,

@@ -1,6 +1,11 @@
 // Nearby places from OpenStreetMap (Nominatim & Overpass), keyless & resilient.
+import { cacheGetPersistent, cacheSetPersistent, MemoryTtlCache } from "./cache";
 import type { LngLat } from "./geo";
 import { haversineM } from "./nav";
+
+const nearbyCache = new MemoryTtlCache<NearbyPlace[]>(40);
+const NEARBY_MEM_TTL_MS = 5 * 60 * 1000;
+const NEARBY_DISK_TTL_MS = 15 * 60 * 1000;
 
 export type PlaceCategory = "fuel" | "food" | "hotel" | "toilets" | "hospital" | "ev";
 
@@ -98,7 +103,9 @@ export function findOptimalRefuelStop(
 
   return {
     stop: closest?.place ?? null,
-    reason: closest ? `Urgent refuel: ${closest.place.name} in ${closest.distKm} km.` : "Refuel recommended soon.",
+    reason: closest
+      ? `Urgent refuel: ${closest.place.name} in ${closest.distKm} km.`
+      : "Refuel recommended soon.",
   };
 }
 
@@ -125,6 +132,30 @@ function generateCorridorFallbacks(center: LngLat, category: PlaceCategory): Nea
 }
 
 export async function searchNearby(
+  center: LngLat,
+  category: PlaceCategory,
+  radiusM = 8000,
+  signal?: AbortSignal,
+): Promise<NearbyPlace[]> {
+  const key = `nearby:${category}:${center[1].toFixed(2)}:${center[0].toFixed(2)}:${Math.round(radiusM / 1000)}`;
+  if (!signal) {
+    return nearbyCache.dedupe(
+      key,
+      NEARBY_MEM_TTL_MS,
+      async () => {
+        const persisted = cacheGetPersistent<NearbyPlace[]>(key);
+        if (persisted && persisted.length > 0) return persisted;
+        const list = await runNearbySearch(center, category, radiusM);
+        if (list.length > 0) cacheSetPersistent(key, list, NEARBY_DISK_TTL_MS);
+        return list;
+      },
+      (list) => list.length > 0,
+    );
+  }
+  return runNearbySearch(center, category, radiusM, signal);
+}
+
+async function runNearbySearch(
   center: LngLat,
   category: PlaceCategory,
   radiusM = 8000,

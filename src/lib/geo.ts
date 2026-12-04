@@ -1,7 +1,15 @@
 import { useEffect, useState } from "react";
+import { INDIAN_PLACES } from "@/data/indianPlaces";
+import { cacheGetPersistent, cacheSetPersistent, MemoryTtlCache } from "./cache";
 import type { Point } from "./convoy";
 import { lineLength, pointAt, routeProgress } from "./convoy";
 import routesData from "@/data/routes.json";
+
+const searchCache = new MemoryTtlCache<Place[]>(80);
+const reverseCache = new MemoryTtlCache<Place>(60);
+const routeCache = new MemoryTtlCache<RawRoute[]>(30);
+const SEARCH_TTL_MS = 10 * 60 * 1000;
+const ROUTE_TTL_MS = 5 * 60 * 1000;
 
 // Road routes from OpenStreetMap routing (OSRM), stored as [lng, lat].
 // Convoy math runs in a local planar projection measured in meters (x east, y north).
@@ -45,21 +53,25 @@ export function snapToRoute(
   return { point, snapped: false, offsetM: offset };
 }
 
-export type Place = { name: string; detail?: string; lngLat: LngLat };
+export type Place = { name: string; detail?: string; lngLat: LngLat; keywords?: string[] };
 
-export const PLACES: Place[] = [
-  { name: "Jaipur", detail: "Rajasthan, India", lngLat: [75.7873, 26.9124] },
-  { name: "Udaipur", detail: "City of Lakes, Rajasthan", lngLat: [73.7125, 24.5854] },
-  { name: "Delhi", detail: "National Capital Region, India", lngLat: [77.209, 28.6139] },
-  { name: "Agra", detail: "Taj Mahal City, Uttar Pradesh", lngLat: [78.0081, 27.1767] },
-  { name: "Mumbai", detail: "Maharashtra, India", lngLat: [72.8777, 19.076] },
-  { name: "Pune", detail: "Maharashtra, India", lngLat: [73.8567, 18.5204] },
-  { name: "Bengaluru", detail: "Karnataka, India", lngLat: [77.5946, 12.9716] },
-  { name: "Mysuru", detail: "Karnataka, India", lngLat: [76.6394, 12.2958] },
-  { name: "Chandigarh", detail: "Punjab & Haryana, India", lngLat: [76.7794, 30.7333] },
-  { name: "Goa", detail: "Panaji, India", lngLat: [73.8278, 15.2993] },
-  { name: "Manali", detail: "Himachal Pradesh, India", lngLat: [77.1892, 32.2432] },
-];
+export const PLACES: Place[] = INDIAN_PLACES;
+
+/** Fast 0 ms offline lookup across cities, colleges (BMSCE, MSRIT...), airports, stations, and malls. */
+export function matchOfflinePlaces(query: string): Place[] {
+  const lower = query.trim().toLowerCase();
+  if (!lower) return PLACES.slice(0, 8);
+  return PLACES.filter((p) => {
+    if (p.name.toLowerCase().includes(lower)) return true;
+    if (p.detail && p.detail.toLowerCase().includes(lower)) return true;
+    if (
+      p.keywords?.some((k) => k.toLowerCase().includes(lower) || lower.includes(k.toLowerCase()))
+    ) {
+      return true;
+    }
+    return false;
+  });
+}
 
 export type RawRoute = {
   name: string;
@@ -203,27 +215,72 @@ export async function searchPlaces(q: string, signal?: AbortSignal): Promise<Pla
   const clean = q.trim();
   if (!clean) return [];
 
+  const cacheKey = `search:${clean.toLowerCase()}`;
+  if (!signal) {
+    return searchCache.dedupe(
+      cacheKey,
+      SEARCH_TTL_MS,
+      async () => {
+        const res = await runPlaceSearch(clean);
+        if (res.length > 0) cacheSetPersistent(cacheKey, res, SEARCH_TTL_MS);
+        return res;
+      },
+      (res) => res.length > 0,
+    );
+  }
+  return runPlaceSearch(clean, signal);
+}
+
+async function runPlaceSearch(clean: string, signal?: AbortSignal): Promise<Place[]> {
+  const lower = clean.toLowerCase();
+  const localHits = matchOfflinePlaces(clean);
+  // Instant 0 ms return when offline dataset matches a keyword, college, airport, station, mall, or city
+  if (
+    !signal &&
+    localHits.length > 0 &&
+    (localHits.some(
+      (p) =>
+        p.name.toLowerCase() === lower ||
+        p.keywords?.some((k) => k.toLowerCase() === lower) ||
+        (p.name.toLowerCase().startsWith(lower) && !lower.includes(" ")),
+    ) ||
+      localHits.length >= 2)
+  ) {
+    return localHits;
+  }
+
+  const persisted = cacheGetPersistent<Place[]>(`search:${lower}`);
+  if (persisted && persisted.length > 0) return persisted;
+
   // Expand common Indian abbreviations so search resolves exact colleges, landmarks, and roads
   let expanded = clean;
   for (const [abbr, full] of Object.entries(INDIAN_ACRONYMS)) {
     expanded = expanded.replace(new RegExp(`\\b${abbr}\\b`, "gi"), full);
   }
 
-  const places: Place[] = [];
-  const seen = new Set<string>();
+  const places: Place[] = [...localHits];
+  const seen = new Set<string>(
+    localHits.map(
+      (p) => `${p.name.toLowerCase()}|${p.lngLat[0].toFixed(2)}|${p.lngLat[1].toFixed(2)}`,
+    ),
+  );
 
-  // Hybrid parallel query:
-  // 1. Nominatim (OpenStreetMap India filtered)
-  // 2. Photon (Komoot fast autocomplete with India geographic center bias lat=20.59, lon=78.96)
+  // Fast 3s timeout on external geocoders so UI never hangs
+  const timeoutSignal =
+    signal ??
+    (typeof AbortSignal !== "undefined" && "timeout" in AbortSignal
+      ? AbortSignal.timeout(3000)
+      : null);
+
   const nominatimUrl = `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=6&countrycodes=in&q=${encodeURIComponent(expanded)}`;
   const photonUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(expanded)}&limit=6&lat=20.5937&lon=78.9629`;
 
   const [nomRes, phoRes] = await Promise.allSettled([
     fetch(nominatimUrl, {
-      signal: signal ?? null,
+      signal: timeoutSignal,
       headers: { "Accept-Language": "en", "User-Agent": "TripModeConvoy/1.0" },
     }).then((r) => (r.ok ? (r.json() as Promise<NominatimHit[]>) : [])),
-    fetch(photonUrl, { signal: signal ?? null }).then((r) =>
+    fetch(photonUrl, { signal: timeoutSignal }).then((r) =>
       r.ok ? (r.json() as Promise<{ features?: PhotonFeature[] }>) : { features: [] },
     ),
   ]);
@@ -266,11 +323,7 @@ export async function searchPlaces(q: string, signal?: AbortSignal): Promise<Pla
     return places;
   }
 
-  // Fallback to local popular places matching the query
-  const lower = clean.toLowerCase();
-  return PLACES.filter(
-    (p) => p.name.toLowerCase().includes(lower) || (p.detail && p.detail.toLowerCase().includes(lower)),
-  );
+  return localHits;
 }
 
 export async function reversePlace(lngLat: LngLat): Promise<Place> {
@@ -279,19 +332,27 @@ export async function reversePlace(lngLat: LngLat): Promise<Place> {
   const matched = PLACES.find((p) => Math.hypot(p.lngLat[0] - lng, p.lngLat[1] - lat) < 0.05);
   if (matched) return matched;
 
+  const key = `rev:${lng.toFixed(3)}:${lat.toFixed(3)}`;
   const fallback = { name: `${lat.toFixed(4)}, ${lng.toFixed(4)}`, lngLat };
-  try {
-    const res = await fetch(
-      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&zoom=14&lat=${lat}&lon=${lng}`,
-      { headers: { "Accept-Language": "en" } },
-    );
-    if (!res.ok) return fallback;
-    const h = (await res.json()) as NominatimHit & { error?: string };
-    if (h.error) return fallback;
-    return { ...short(h), lngLat };
-  } catch {
-    return fallback;
-  }
+  return reverseCache.dedupe(
+    key,
+    30 * 60 * 1000,
+    async () => {
+      try {
+        const res = await fetch(
+          `https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&zoom=14&lat=${lat}&lon=${lng}`,
+          { headers: { "Accept-Language": "en" } },
+        );
+        if (!res.ok) return fallback;
+        const h = (await res.json()) as NominatimHit & { error?: string };
+        if (h.error) return fallback;
+        return { ...short(h), lngLat };
+      } catch {
+        return fallback;
+      }
+    },
+    (res) => res !== fallback,
+  );
 }
 
 /** Keep geometry light: drop points closer than ~minM to the previous kept point. */
@@ -316,38 +377,104 @@ type OsrmRoute = {
   legs: { summary: string }[];
 };
 
-export async function fetchRoutes(from: LngLat, to: LngLat): Promise<RawRoute[]> {
+export async function fetchMultiStopRoutes(waypoints: LngLat[]): Promise<RawRoute[]> {
+  if (waypoints.length < 2) return [];
+  if (waypoints.length === 2) return fetchRoutes(waypoints[0]!, waypoints[1]!);
+
+  const key = `mroute:${waypoints.map((w) => `${w[0].toFixed(3)},${w[1].toFixed(3)}`).join(";")}`;
+  return routeCache.dedupe(
+    key,
+    ROUTE_TTL_MS,
+    async () => {
+      const persisted = cacheGetPersistent<RawRoute[]>(key);
+      if (persisted && persisted.length > 0) return persisted;
+      const res = await fetchMultiStopRoutesUncached(waypoints);
+      if (res.length > 0 && (res[0]?.coords.length ?? 0) > waypoints.length) {
+        cacheSetPersistent(key, res, ROUTE_TTL_MS);
+      }
+      return res;
+    },
+    (r) => r.length > 0,
+  );
+}
+
+async function raceOsrmMirrors(coordStr: string, viaText?: string): Promise<RawRoute[] | null> {
   const mirrors = [
     "https://router.project-osrm.org",
     "https://routing.openstreetmap.de/routed-car",
   ];
-
-  for (const base of mirrors) {
-    try {
-      const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-      // Generous 8-second timeout per mirror for long cross-state routes across India
-      const timeout = controller ? setTimeout(() => controller.abort(), 8000) : null;
-      const url = `${base}/route/v1/driving/${from[0]},${from[1]};${to[0]},${to[1]}?alternatives=true&overview=full&geometries=geojson`;
-      const fetchInit: RequestInit = controller ? { signal: controller.signal } : {};
-      const res = await fetch(url, fetchInit);
-      if (timeout) clearTimeout(timeout);
-
-      if (res.ok) {
-        const j = (await res.json()) as { code: string; routes?: OsrmRoute[] };
-        if (j.code === "Ok" && j.routes?.length) {
+  try {
+    return await Promise.any(
+      mirrors.map(async (base) => {
+        const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+        const timeout = controller ? setTimeout(() => controller.abort(), 4500) : null;
+        try {
+          const url = `${base}/route/v1/driving/${coordStr}?alternatives=true&overview=full&geometries=geojson`;
+          const res = await fetch(url, controller ? { signal: controller.signal } : {});
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const j = (await res.json()) as { code: string; routes?: OsrmRoute[] };
+          if (j.code !== "Ok" || !j.routes?.length) throw new Error("No routes");
           return j.routes.map((r, i) => ({
             name: i === 0 ? "Fastest route" : `Alternative ${i}`,
-            via: r.legs[0]?.summary ? `via ${r.legs[0].summary}` : "Main highway",
+            via: viaText ?? (r.legs[0]?.summary ? `via ${r.legs[0].summary}` : "Main highway"),
             distanceM: r.distance,
             durationS: r.duration,
             coords: thin(r.geometry.coordinates, 35),
           }));
+        } finally {
+          if (timeout) clearTimeout(timeout);
         }
-      }
-    } catch {
-      // Failover to secondary OSRM mirror
-    }
+      }),
+    );
+  } catch {
+    return null;
   }
+}
+
+async function fetchMultiStopRoutesUncached(waypoints: LngLat[]): Promise<RawRoute[]> {
+  const coordStr = waypoints.map((w) => `${w[0]},${w[1]}`).join(";");
+  const raced = await raceOsrmMirrors(coordStr, `${waypoints.length - 2} stop(s)`);
+  if (raced) return raced;
+
+  let totalM = 0;
+  for (let i = 0; i < waypoints.length - 1; i++) {
+    const a = waypoints[i]!;
+    const b = waypoints[i + 1]!;
+    totalM += Math.round(Math.hypot((b[0] - a[0]) * 100000, (b[1] - a[1]) * 110540));
+  }
+  return [
+    {
+      name: "Multi-stop route",
+      via: `${waypoints.length - 2} stop(s)`,
+      distanceM: totalM,
+      durationS: Math.round((totalM / 1000 / 60) * 3600),
+      coords: waypoints,
+    },
+  ];
+}
+
+export async function fetchRoutes(from: LngLat, to: LngLat): Promise<RawRoute[]> {
+  const key = `route:${from[0].toFixed(3)},${from[1].toFixed(3)}:${to[0].toFixed(3)},${to[1].toFixed(3)}`;
+  return routeCache.dedupe(
+    key,
+    ROUTE_TTL_MS,
+    async () => {
+      const persisted = cacheGetPersistent<RawRoute[]>(key);
+      if (persisted && persisted.length > 0) return persisted;
+      const res = await fetchRoutesUncached(from, to);
+      if (res.length > 0 && res[0]?.via !== "Direct highway corridor") {
+        cacheSetPersistent(key, res, ROUTE_TTL_MS);
+      }
+      return res;
+    },
+    (r) => r.length > 0,
+  );
+}
+
+async function fetchRoutesUncached(from: LngLat, to: LngLat): Promise<RawRoute[]> {
+  const coordStr = `${from[0]},${from[1]};${to[0]},${to[1]}`;
+  const raced = await raceOsrmMirrors(coordStr);
+  if (raced) return raced;
 
   // Graceful fallback for Jaipur - Udaipur
   const isJaipurUdaipur =
@@ -360,7 +487,7 @@ export async function fetchRoutes(from: LngLat, to: LngLat): Promise<RawRoute[]>
   // Linear corridor fallback with road waypoints so creation never hangs
   const distM = Math.round(Math.hypot((to[0] - from[0]) * 100000, (to[1] - from[1]) * 110540));
   const durS = Math.round((distM / 1000 / 60) * 3600);
-  
+
   // Generate a multi-segment road spine rather than a harsh 3-point straight line
   const steps = Math.min(20, Math.max(5, Math.round(distM / 50000)));
   const coords: LngLat[] = [];
@@ -368,7 +495,8 @@ export async function fetchRoutes(from: LngLat, to: LngLat): Promise<RawRoute[]>
     const t = s / steps;
     // Slight road arc curvature (deviation up to ~0.15 deg) so it hugs natural geographic corridors
     const lat = from[1] + (to[1] - from[1]) * t;
-    const lng = from[0] + (to[0] - from[0]) * t + Math.sin(t * Math.PI) * 0.08 * (to[1] > from[1] ? -1 : 1);
+    const lng =
+      from[0] + (to[0] - from[0]) * t + Math.sin(t * Math.PI) * 0.08 * (to[1] > from[1] ? -1 : 1);
     coords.push([Number(lng.toFixed(5)), Number(lat.toFixed(5))]);
   }
 

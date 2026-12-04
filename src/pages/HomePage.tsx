@@ -1,0 +1,255 @@
+import { useEffect, useRef, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { Layout } from "@/components/Layout";
+import { Button, Card, Icon, VehicleChip } from "@/components/UI";
+import { ensureGuest, useSession } from "@/lib/auth";
+import { useTrip } from "@/lib/trip-store";
+import { useRestoreTrip } from "@/lib/trip-sync";
+import { cn } from "@/lib/utils";
+import { useTripStore } from "@/store/tripStore";
+
+const ALLOWED_CHAR = /^[A-HJ-NP-Z2-9]$/;
+
+export function HomePage() {
+  const session = useSession();
+  const navigate = useNavigate();
+  const trip = useTrip((s) => s.trip);
+  const activeMeta = useTripStore((s) => s.activeMeta);
+  const savedTrips = useTripStore((s) => s.savedTrips);
+
+  const [showJoin, setShowJoin] = useState(false);
+  const [digits, setDigits] = useState<string[]>(["", "", "", "", "", ""]);
+  const boxRefs = useRef<(HTMLInputElement | null)[]>([]);
+
+  useRestoreTrip(Boolean(session));
+
+  useEffect(() => {
+    if (session === null) void ensureGuest().catch(() => undefined);
+  }, [session]);
+
+  const code = digits.join("");
+
+  const handleDigitChange = (idx: number, raw: string) => {
+    const clean = raw
+      .toUpperCase()
+      .replace(/0/g, "")
+      .replace(/O/g, "")
+      .replace(/1/g, "")
+      .replace(/I/g, "")
+      .replace(/[^A-Z2-9]/g, "");
+
+    if (!clean) {
+      const next = [...digits];
+      next[idx] = "";
+      setDigits(next);
+      return;
+    }
+
+    // Handle paste of multi-character code
+    if (clean.length > 1) {
+      const next = ["", "", "", "", "", ""];
+      clean
+        .slice(0, 6)
+        .split("")
+        .forEach((ch, i) => {
+          next[i] = ch;
+        });
+      setDigits(next);
+      const focusIdx = Math.min(5, clean.length);
+      boxRefs.current[focusIdx]?.focus();
+      return;
+    }
+
+    if (!ALLOWED_CHAR.test(clean)) return;
+    const next = [...digits];
+    next[idx] = clean;
+    setDigits(next);
+    if (idx < 5) boxRefs.current[idx + 1]?.focus();
+  };
+
+  const handleKeyDown = (idx: number, e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Backspace" && !digits[idx] && idx > 0) {
+      boxRefs.current[idx - 1]?.focus();
+    }
+  };
+
+  const submitJoin = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (code.length >= 4) navigate(`/join/${encodeURIComponent(code)}`);
+  };
+
+  const activeName = trip?.name ?? activeMeta?.tripName;
+  const activeTarget = activeMeta?.status === "live" ? "/trip" : "/lobby";
+
+  return (
+    <Layout>
+      <div className="space-y-5">
+        {/* Rejoin Banner */}
+        {activeName && (
+          <Card className="bg-primary-container border border-primary/20 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-[12px] font-medium text-primary">Active convoy</div>
+              <div className="text-[16px] font-medium text-on-surface truncate">
+                You&apos;re in <span className="font-semibold">{activeName}</span> ·{" "}
+                {activeMeta?.status === "live" ? "Live" : "Lobby"}
+              </div>
+            </div>
+            <Link to={activeTarget} className="shrink-0">
+              <Button>Rejoin</Button>
+            </Link>
+          </Card>
+        )}
+
+        {/* Hero Card */}
+        <Card className="p-6 space-y-5">
+          <div className="space-y-2">
+            <h1 className="text-[32px] leading-10 font-medium tracking-tight text-on-surface">
+              Drive together, stay together
+            </h1>
+            <p className="text-[14px] leading-5 text-on-surface-muted">
+              One shared live map for separate vehicles. Watch convoy gaps in real time, coordinate
+              pitstops, and send instant alerts.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Link to="/create" className="w-full">
+              <Button className="w-full">
+                <Icon name="add_road" />
+                Start a Convoy
+              </Button>
+            </Link>
+            <Button
+              variant="tonal"
+              className="w-full"
+              onClick={() => {
+                setShowJoin((s) => !s);
+                setTimeout(() => boxRefs.current[0]?.focus(), 50);
+              }}
+            >
+              <Icon name="pin" />
+              Join with Code
+            </Button>
+          </div>
+
+          {showJoin && (
+            <form onSubmit={submitJoin} className="pt-4 border-t border-outline space-y-4">
+              <div className="flex items-center justify-between">
+                <span className="text-[13px] font-medium text-on-surface">
+                  Enter 6-character invite code
+                </span>
+                <span className="text-[12px] text-on-surface-muted">Paste supported</span>
+              </div>
+
+              <div className="grid grid-cols-6 gap-2">
+                {digits.map((d, idx) => (
+                  <input
+                    key={idx}
+                    ref={(el) => {
+                      boxRefs.current[idx] = el;
+                    }}
+                    type="text"
+                    inputMode="text"
+                    maxLength={6}
+                    value={d}
+                    onChange={(e) => handleDigitChange(idx, e.target.value)}
+                    onKeyDown={(e) => handleKeyDown(idx, e)}
+                    aria-label={`Invite code character ${idx + 1}`}
+                    className={cn(
+                      "h-14 w-full rounded-[8px] border bg-surface-dim text-center font-mono text-[22px] font-medium uppercase text-on-surface outline-none transition-colors",
+                      d
+                        ? "border-primary bg-primary-container/30"
+                        : "border-outline focus:border-primary",
+                    )}
+                  />
+                ))}
+              </div>
+
+              <div className="flex gap-2">
+                <Button type="submit" disabled={code.length < 4} className="flex-1">
+                  Join Convoy
+                </Button>
+              </div>
+            </form>
+          )}
+        </Card>
+
+        {/* How it works: 3 steps */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {[
+            { num: "1", icon: "map", title: "Create", text: "Pick route & convoy gap rule" },
+            { num: "2", icon: "share", title: "Share code", text: "Friends join with 6-char code" },
+            {
+              num: "3",
+              icon: "directions_car",
+              title: "Drive",
+              text: "See live map, gaps & alerts",
+            },
+          ].map((item) => (
+            <Card key={item.num} className="p-4 flex sm:flex-col items-center sm:items-start gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-primary-container text-primary shrink-0">
+                <Icon name={item.icon} />
+              </div>
+              <div>
+                <div className="text-[14px] font-medium text-on-surface">
+                  {item.num}. {item.title}
+                </div>
+                <div className="text-[12px] text-on-surface-muted">{item.text}</div>
+              </div>
+            </Card>
+          ))}
+        </div>
+
+        {/* Saved Trips */}
+        <Card className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-[16px] font-medium text-on-surface">Saved trips</h2>
+            <span className="text-[12px] text-on-surface-muted tabular-nums">
+              {savedTrips.length}
+            </span>
+          </div>
+
+          {savedTrips.length > 0 ? (
+            <ul className="divide-y divide-outline">
+              {savedTrips.map((st) => (
+                <li key={st.id} className="py-3 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-[15px] font-medium text-on-surface truncate">
+                      {st.name}
+                    </div>
+                    <div className="text-[12px] text-on-surface-muted tabular-nums">
+                      {st.date} · {st.distanceKm} km
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex -space-x-1.5">
+                      {st.arrivals.slice(0, 3).map((a, i) => (
+                        <VehicleChip key={i} color={a.color} size="sm" />
+                      ))}
+                    </div>
+                    <Link
+                      to={`/create?dest=${encodeURIComponent(st.destination)}&origin=${encodeURIComponent(st.origin)}`}
+                      className="text-[13px] font-medium text-primary hover:underline ml-1"
+                    >
+                      Repeat
+                    </Link>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <div className="py-8 text-center space-y-3">
+              <Icon name="explore" className="text-[48px] text-on-surface-muted/50 mx-auto block" />
+              <p className="text-[14px] text-on-surface-muted">
+                No saved trips yet. Complete a convoy to save it here.
+              </p>
+              <Link to="/create" className="inline-block">
+                <Button variant="tonal">Start your first convoy</Button>
+              </Link>
+            </div>
+          )}
+        </Card>
+      </div>
+    </Layout>
+  );
+}

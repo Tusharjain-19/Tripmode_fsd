@@ -4,11 +4,7 @@
  */
 
 export type VoiceProfileId =
-  | "female-natural"
-  | "male-steady"
-  | "female-crisp"
-  | "male-calm"
-  | "bilingual-in";
+  "female-natural" | "male-steady" | "female-crisp" | "male-calm" | "bilingual-in";
 
 export interface VoiceProfile {
   id: VoiceProfileId;
@@ -130,8 +126,16 @@ export function speakGuidance(text: string, profileId?: VoiceProfileId): void {
         const matchesLang = vl.startsWith(langPrefix) || vl.startsWith("en");
         const matchesGender =
           profile.gender === "female"
-            ? vn.includes("female") || vn.includes("woman") || vn.includes("priya") || vn.includes("zira") || vn.includes("samantha")
-            : vn.includes("male") || vn.includes("man") || vn.includes("david") || vn.includes("rishi") || vn.includes("george");
+            ? vn.includes("female") ||
+              vn.includes("woman") ||
+              vn.includes("priya") ||
+              vn.includes("zira") ||
+              vn.includes("samantha")
+            : vn.includes("male") ||
+              vn.includes("man") ||
+              vn.includes("david") ||
+              vn.includes("rishi") ||
+              vn.includes("george");
         return matchesLang && matchesGender;
       });
 

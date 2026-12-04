@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import { soundFx } from "./sound";
-import { supabase } from "@/integrations/supabase/client";
+import { getSocket, subscribeTripRoom } from "./socket";
 
 export type VoiceClip = {
   id: string;
@@ -11,7 +11,7 @@ export type VoiceClip = {
   timestamp: number;
 };
 
-/** Ephemeral Realtime Broadcast hook for zero-storage Push-to-Talk audio streaming */
+/** Ephemeral Socket.IO Broadcast hook for zero-storage Push-to-Talk audio streaming */
 export function useVoiceBroadcast({
   tripId,
   userId,
@@ -23,36 +23,34 @@ export function useVoiceBroadcast({
   senderName: string;
   onReceiveClip: (clip: VoiceClip) => void;
 }) {
-  const channelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const onReceiveRef = useRef(onReceiveClip);
   onReceiveRef.current = onReceiveClip;
 
   useEffect(() => {
     if (!tripId) return;
-    const ch = supabase.channel(`tripmode:voice:${tripId}`);
-    channelRef.current = ch;
+    const unsubRoom = subscribeTripRoom(tripId);
+    const sock = getSocket();
 
-    ch.on("broadcast", { event: "voice_clip" }, ({ payload }) => {
-      const clip = payload as VoiceClip;
-      if (!clip || clip.senderId === userId) return; // avoid echo of own transmission
+    const onClip = (clip: VoiceClip) => {
+      if (!clip || clip.senderId === userId) return;
       onReceiveRef.current(clip);
-    });
+    };
 
-    ch.subscribe();
+    sock.on("voice:clip", onClip);
 
     return () => {
-      void supabase.removeChannel(ch);
-      channelRef.current = null;
+      sock.off("voice:clip", onClip);
+      unsubRoom();
     };
   }, [tripId, userId]);
 
   const broadcastClip = useCallback(
     async (base64Audio: string, durationMs: number) => {
-      if (!channelRef.current || !userId) return;
-      await channelRef.current.send({
-        type: "broadcast",
-        event: "voice_clip",
-        payload: {
+      if (!tripId || !userId) return;
+      const sock = getSocket();
+      sock.emit("voice:clip", {
+        tripId,
+        clip: {
           id: `ptt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
           senderId: userId,
           senderName: senderName || "Convoy Driver",
@@ -62,7 +60,7 @@ export function useVoiceBroadcast({
         },
       });
     },
-    [userId, senderName],
+    [tripId, userId, senderName],
   );
 
   return { broadcastClip };
@@ -175,13 +173,14 @@ export function usePushToTalk({
   // Hardware Volume-Down Button PTT listener (bridged from Android native container)
   useEffect(() => {
     if (typeof window === "undefined") return;
-    (window as unknown as { __triggerHardwarePtt?: (down: boolean) => void }).__triggerHardwarePtt = (down: boolean) => {
-      if (down) {
-        void startTalking();
-      } else {
-        stopTalking();
-      }
-    };
+    (window as unknown as { __triggerHardwarePtt?: (down: boolean) => void }).__triggerHardwarePtt =
+      (down: boolean) => {
+        if (down) {
+          void startTalking();
+        } else {
+          stopTalking();
+        }
+      };
     return () => {
       delete (window as unknown as { __triggerHardwarePtt?: unknown }).__triggerHardwarePtt;
     };
@@ -206,4 +205,3 @@ export function playVoiceClip(base64Audio: string) {
     // ignore
   }
 }
-

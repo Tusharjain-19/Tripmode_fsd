@@ -1,0 +1,270 @@
+// @vitest-environment node
+import request from "supertest";
+import { beforeAll, describe, expect, it } from "vitest";
+import { RateBucket } from "../lib/rateBucket.js";
+import { trimOsrmRoute } from "../routes/geo.js";
+import { createApp } from "../index.js";
+import { createMemoryStore } from "../store/memoryStore.js";
+import { initStore } from "../store.js";
+
+let app;
+
+beforeAll(async () => {
+  await initStore();
+  app = createApp().app;
+});
+
+describe("Trip Mode Backend API & Security", () => {
+  it("GET /api/health returns ok and store kind", async () => {
+    const res = await request(app).get("/api/health");
+    expect(res.status).toBe(200);
+    expect(res.body.ok).toBe(true);
+    expect(["memory", "mongo"]).toContain(res.body.db);
+  });
+
+  it("enforces auth, invite rules, member/host permissions, speed checks, and GPS purge", async () => {
+    // 1. Unauthenticated access blocked
+    const unauth = await request(app).post("/api/trips").send({ name: "Test" });
+    expect(unauth.status).toBe(401);
+
+    // 2. Guest tokens
+    const gHost = await request(app).post("/api/auth/guest");
+    const gMember = await request(app).post("/api/auth/guest");
+    const gOutsider = await request(app).post("/api/auth/guest");
+    expect(gHost.status).toBe(200);
+
+    const hostToken = gHost.body.token;
+    const memberToken = gMember.body.token;
+    const outsiderToken = gOutsider.body.token;
+
+    // 3. Create trip with approval required
+    const createRes = await request(app)
+      .post("/api/trips")
+      .set("Authorization", `Bearer ${hostToken}`)
+      .send({
+        name: "Goa Convoy",
+        origin: "Pune",
+        destination: "Goa",
+        approval: true,
+        host: { displayName: "Host", vehicleLabel: "Swift", color: "v1" },
+      });
+    expect(createRes.status).toBe(201);
+    const tripId = createRes.body.id;
+    const inviteCode = createRes.body.invite_code;
+
+    // 4. Invite preview
+    const preview = await request(app).get(`/api/invites/${inviteCode}`);
+    expect(preview.status).toBe(200);
+    expect(preview.body.name).toBe("Goa Convoy");
+    expect(preview.body.takenColors).toContain("v1");
+
+    // 5. Same badge color allowed when using 3D avatars (NAV_3D.md §2.8)
+    const joinRes = await request(app)
+      .post("/api/trips/join")
+      .set("Authorization", `Bearer ${memberToken}`)
+      .send({
+        code: inviteCode,
+        displayName: "Rohan",
+        vehicleLabel: "Creta",
+        color: "v1",
+        avatar: { id: "suv", colour: "#1E9BFF" },
+      });
+    expect(joinRes.status).toBe(200);
+
+    // Pending member cannot read positions yet (403)
+    const pendingPos = await request(app)
+      .get(`/api/trips/${tripId}/positions`)
+      .set("Authorization", `Bearer ${memberToken}`);
+    expect(pendingPos.status).toBe(403);
+
+    // Outsider cannot read trip (403)
+    const outsiderTrip = await request(app)
+      .get(`/api/trips/${tripId}`)
+      .set("Authorization", `Bearer ${outsiderToken}`);
+    expect(outsiderTrip.status).toBe(403);
+
+    // Non-host cannot approve or start (403)
+    const nonHostStart = await request(app)
+      .patch(`/api/trips/${tripId}`)
+      .set("Authorization", `Bearer ${memberToken}`)
+      .send({ status: "live" });
+    expect(nonHostStart.status).toBe(403);
+
+    // 7. Host approves member and starts trip
+    const approveRes = await request(app)
+      .patch(`/api/trips/${tripId}/members/${gMember.body.userId}`)
+      .set("Authorization", `Bearer ${hostToken}`)
+      .send({ approved: true });
+    expect(approveRes.status).toBe(200);
+
+    const startRes = await request(app)
+      .patch(`/api/trips/${tripId}`)
+      .set("Authorization", `Bearer ${hostToken}`)
+      .send({ status: "live" });
+    expect(startRes.status).toBe(200);
+    expect(startRes.body.status).toBe("live");
+
+    // 8. Position update & speed-jump rejection (> 200 km/h)
+    const pos1 = await request(app)
+      .put(`/api/trips/${tripId}/positions`)
+      .set("Authorization", `Bearer ${memberToken}`)
+      .send({ lng: 73.8567, lat: 18.5204, speedMs: 18, heading: 180, accuracyM: 10 });
+    expect(pos1.status).toBe(200);
+
+    // Sudden 50km teleport 1 second later should be rejected
+    const posJump = await request(app)
+      .put(`/api/trips/${tripId}/positions`)
+      .set("Authorization", `Bearer ${memberToken}`)
+      .send({ lng: 74.5, lat: 19.0, speedMs: 18, heading: 180, accuracyM: 10 });
+    expect(posJump.status).toBe(400);
+
+    // 9. End trip purges all positions & blocks future joins (410)
+    const endRes = await request(app)
+      .post(`/api/trips/${tripId}/end`)
+      .set("Authorization", `Bearer ${hostToken}`);
+    expect(endRes.status).toBe(200);
+
+    const afterEndPos = await request(app)
+      .get(`/api/trips/${tripId}/positions`)
+      .set("Authorization", `Bearer ${hostToken}`);
+    expect(afterEndPos.status).toBe(200);
+    expect(afterEndPos.body.length).toBe(0);
+
+    const lateJoin = await request(app)
+      .post("/api/trips/join")
+      .set("Authorization", `Bearer ${outsiderToken}`)
+      .send({ code: inviteCode, displayName: "Late", color: "v3" });
+    expect(lateJoin.status).toBe(410);
+  });
+
+  it("admin login rejects wrong password and allows valid admin announcements", async () => {
+    const bad = await request(app)
+      .post("/api/auth/login")
+      .send({ email: "admin@tripmode.app", password: "wrong" });
+    expect(bad.status).toBe(401);
+
+    const good = await request(app)
+      .post("/api/auth/login")
+      .send({ email: "admin@tripmode.app", password: "admin123" });
+    expect(good.status).toBe(200);
+
+    const notice = await request(app)
+      .post("/api/admin/announcements")
+      .set("Authorization", `Bearer ${good.body.token}`)
+      .send({ title: "Highway Alert", body: "Drive safe", tone: "caution" });
+    expect(notice.status).toBe(201);
+  });
+
+  it("trims OSRM route steps and detects toll roads", () => {
+    const trimmed = trimOsrmRoute({
+      distance: 21540,
+      duration: 1860,
+      geometry: {
+        type: "LineString",
+        coordinates: [
+          [77.59, 12.97],
+          [77.62, 12.99],
+        ],
+      },
+      legs: [
+        {
+          steps: [
+            {
+              maneuver: {
+                type: "turn",
+                modifier: "left",
+                location: [77.6, 12.98],
+                bearing_after: 90,
+              },
+              name: "NICE Ring Rd",
+              distance: 500,
+              duration: 45,
+              geometry: { type: "LineString", coordinates: [] },
+              intersections: [{ location: [77.6, 12.98], classes: ["toll"], extraField: "drop" }],
+            },
+          ],
+        },
+      ],
+    });
+    expect(trimmed.hasTolls).toBe(true);
+    expect(trimmed.distanceKm).toBe(21.5);
+    expect(Array.isArray(trimmed.traffic)).toBe(true);
+    expect(trimmed.legs[0].steps[0].intersections[0].extraField).toBeUndefined();
+  });
+
+  it("evicts stale RateBucket keys and prunes expired ended trips from memory store", async () => {
+    const rb = new RateBucket(3);
+    expect(rb.allow("u1", 5, 1000, 1000)).toBe(true);
+    expect(rb.allow("u2", 5, 1000, 1000)).toBe(true);
+    expect(rb.allow("u3", 5, 1000, 1000)).toBe(true);
+    expect(rb.allow("u4", 5, 1000, 5000)).toBe(true);
+    expect(rb.buckets.size).toBeLessThanOrEqual(3);
+
+    const ms = createMemoryStore();
+    const oldTrip = await ms.createTrip({
+      name: "Old Run",
+      origin: "A",
+      destination: "B",
+      host_id: "h1",
+      invite_code: "OLD123",
+    });
+    await ms.updateTrip(oldTrip.id, { status: "ended" });
+    const pruned = await ms.pruneExpiredTrips(10, Date.now() + 60_000);
+    expect(pruned).toBe(1);
+    expect(await ms.getTripById(oldTrip.id)).toBeNull();
+  });
+
+  it("auto-reassigns host when host leaves with members, and ends convoy when alone", async () => {
+    const hAuth = await request(app).post("/api/auth/guest");
+    const mAuth = await request(app).post("/api/auth/guest");
+    const hostToken = hAuth.body.token;
+    const hostId = hAuth.body.user.id;
+    const memberToken = mAuth.body.token;
+    const memberId = mAuth.body.user.id;
+
+    const createRes = await request(app)
+      .post("/api/trips")
+      .set("Authorization", `Bearer ${hostToken}`)
+      .send({
+        name: "Handoff Run",
+        origin: "Bengaluru",
+        destination: "Kochi",
+        approval: false,
+      });
+    const tripId = createRes.body.id;
+    const code = createRes.body.invite_code;
+
+    await request(app)
+      .post("/api/trips/join")
+      .set("Authorization", `Bearer ${memberToken}`)
+      .send({ code, displayName: "Co-Driver" });
+
+    // Host leaves -> Co-Driver automatically becomes the new host
+    const hostLeave = await request(app)
+      .delete(`/api/trips/${tripId}/members/${hostId}`)
+      .set("Authorization", `Bearer ${hostToken}`);
+    expect(hostLeave.status).toBe(200);
+    expect(hostLeave.body.ended).toBe(false);
+    expect(hostLeave.body.newHostId).toBe(memberId);
+
+    // Co-Driver now passes requireHost checks and can start the trip
+    const patchRes = await request(app)
+      .patch(`/api/trips/${tripId}`)
+      .set("Authorization", `Bearer ${memberToken}`)
+      .send({ status: "live" });
+    expect(patchRes.status).toBe(200);
+    expect(patchRes.body.host_id).toBe(memberId);
+
+    // Last remaining host/member leaves -> convoy automatically ends
+    const lastLeave = await request(app)
+      .delete(`/api/trips/${tripId}/members/${memberId}`)
+      .set("Authorization", `Bearer ${memberToken}`);
+    expect(lastLeave.status).toBe(200);
+    expect(lastLeave.body.ended).toBe(true);
+
+    const checkTrip = await request(app)
+      .get(`/api/trips/${tripId}`)
+      .set("Authorization", `Bearer ${memberToken}`);
+    expect(checkTrip.body.status).toBe("ended");
+  });
+});

@@ -1,50 +1,142 @@
 import { useEffect, useState } from "react";
-import type { Session } from "@supabase/supabase-js";
-import { supabase } from "@/integrations/supabase/client";
+import { apiFetch, getAuthToken, setAuthToken } from "./api";
+import { reconnectSocket } from "./socket";
+
+export type SessionUser = {
+  id: string;
+  email?: string | null;
+  is_anonymous?: boolean;
+  is_admin?: boolean;
+};
+
+export type Session = {
+  user: SessionUser;
+};
+
+type AuthResponse = {
+  token: string;
+  user: {
+    id: string;
+    email?: string | null;
+    isAnonymous?: boolean;
+    isAdmin?: boolean;
+  };
+};
+
+let currentSession: Session | null | undefined = undefined;
+const listeners = new Set<() => void>();
+
+function notify() {
+  listeners.forEach((l) => l());
+}
+
+function toSession(u: AuthResponse["user"]): Session {
+  return {
+    user: {
+      id: u.id,
+      email: u.email ?? null,
+      is_anonymous: Boolean(u.isAnonymous),
+      is_admin: Boolean(u.isAdmin),
+    },
+  };
+}
+
+let initPromise: Promise<void> | null = null;
+function initSessionOnce() {
+  if (typeof window === "undefined") return;
+  if (initPromise) return;
+  initPromise = (async () => {
+    const token = getAuthToken();
+    if (!token) {
+      currentSession = null;
+      notify();
+      return;
+    }
+    try {
+      const data = await apiFetch<{ user: AuthResponse["user"] }>("/api/auth/me");
+      currentSession = toSession(data.user);
+    } catch {
+      setAuthToken(null);
+      currentSession = null;
+    }
+    notify();
+  })();
+}
 
 /** Current session; `undefined` while loading on the client. */
 export function useSession(): Session | null | undefined {
-  const [session, setSession] = useState<Session | null | undefined>(undefined);
+  const [session, setSession] = useState<Session | null | undefined>(() => currentSession);
+
   useEffect(() => {
-    const { data } = supabase.auth.onAuthStateChange((_e, s) => setSession(s));
-    supabase.auth
-      .getSession()
-      .then(({ data: d }) => setSession(d.session))
-      .catch(() => setSession(null));
-    return () => data.subscription.unsubscribe();
+    const listener = () => setSession(currentSession);
+    listeners.add(listener);
+    if (currentSession === undefined) {
+      initSessionOnce();
+    } else {
+      setSession(currentSession);
+    }
+    return () => {
+      listeners.delete(listener);
+    };
   }, []);
+
   return session;
 }
 
-/** Guests get a hidden per-device ID so trip access rules still apply. No sign-in screen. */
+/** Guests get a hidden per-device JWT so trip access rules still apply. No sign-in screen. */
 let guestPromise: Promise<void> | null = null;
-export function ensureGuest() {
+export function ensureGuest(): Promise<void> {
+  if (currentSession?.user) return Promise.resolve();
   guestPromise ??= (async () => {
-    try {
-      const { data } = await supabase.auth.getSession();
-      if (data.session) return;
-      const { error } = await supabase.auth.signInAnonymously();
-      if (error) throw new Error(error.message);
-    } catch (err) {
-      // Retry once after short delay
-      await new Promise((r) => setTimeout(r, 600));
-      const { data } = await supabase.auth.getSession();
-      if (data.session) return;
-      const { error } = await supabase.auth.signInAnonymously();
-      if (error) throw new Error(error.message);
+    const token = getAuthToken();
+    if (token) {
+      try {
+        const me = await apiFetch<{ user: AuthResponse["user"] }>("/api/auth/me");
+        currentSession = toSession(me.user);
+        notify();
+        return;
+      } catch {
+        setAuthToken(null);
+      }
     }
+
+    const res = await apiFetch<AuthResponse>("/api/auth/guest", { method: "POST" });
+    setAuthToken(res.token);
+    currentSession = toSession(res.user);
+    reconnectSocket();
+    notify();
   })().finally(() => {
     guestPromise = null;
   });
   return guestPromise;
 }
 
-export async function signOut() {
-  await supabase.auth.signOut();
+/** Sign in as admin for the Admin Console (token stored in sessionStorage per FRONTEND.md F7). */
+export async function signInAdmin(email: string, password: string): Promise<void> {
+  const res = await apiFetch<AuthResponse>("/api/auth/login", {
+    method: "POST",
+    body: JSON.stringify({ email: email.trim(), password }),
+  });
+  setAuthToken(res.token, true);
+  currentSession = toSession(res.user);
+  reconnectSocket();
+  notify();
 }
 
-/** True when the signed-in account has the admin role (checked by the backend). */
-export async function isAdmin(userId: string) {
-  const { data } = await supabase.rpc("has_role", { _user_id: userId, _role: "admin" });
-  return data === true;
+export async function signOut(): Promise<void> {
+  setAuthToken(null);
+  currentSession = null;
+  reconnectSocket();
+  notify();
+}
+
+/** True when the signed-in account has the admin role. */
+export async function isAdmin(_userId: string): Promise<boolean> {
+  if (currentSession?.user?.is_admin) return true;
+  try {
+    const res = await apiFetch<{ user: AuthResponse["user"] }>("/api/auth/me");
+    return Boolean(res.user?.isAdmin);
+  } catch {
+    return false;
+  }
 }

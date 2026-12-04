@@ -4,160 +4,153 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* Trip Mode design tokens (design.md sections 3-5, 10). Only place colors and durations live. */
+/* Trip Mode — Google Maps-grade Design Tokens (design.md §2) */
 
-/* Hide scrollbar for Chrome, Safari and Opera */
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
-/* Hide scrollbar for IE, Edge and Firefox */
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
 
 @theme inline {
-  --font-sans: "Public Sans", "Noto Sans Devanagari", system-ui, sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "Roboto Mono", Menlo, monospace;
+
   --radius-sm: 8px;
-  --radius-md: 8px;
-  --radius-lg: 14px;
-  --radius-xl: 24px;
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-card: var(--card);
-  --color-card-foreground: var(--card-foreground);
-  --color-popover: var(--popover);
-  --color-popover-foreground: var(--popover-foreground);
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-full: 9999px;
+
   --color-primary: var(--primary);
-  --color-primary-pressed: var(--primary-pressed);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-secondary: var(--secondary);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-muted: var(--muted);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-tertiary: var(--tertiary);
-  --color-accent: var(--accent);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-destructive: var(--destructive);
-  --color-destructive-foreground: var(--destructive-foreground);
-  --color-border: var(--border);
-  --color-input: var(--input);
-  --color-ring: var(--ring);
-  --color-leading: var(--leading);
-  --color-caution: var(--caution);
-  --color-alert: var(--alert);
-  --color-info: var(--info);
-  --color-map-land: var(--map-land);
-  --color-map-water: var(--map-water);
-  --color-map-road: var(--map-road);
-  --color-v1: #e69f00;
-  --color-v2: #56b4e9;
-  --color-v3: #009e73;
-  --color-v4: #f0e442;
-  --color-v5: #0072b2;
-  --color-v6: #cc79a7;
-  --color-v7: #9c6b30;
-  --color-v8: #5b6770;
-  --color-on-vehicle-dark: #0c100e;
-  --color-on-vehicle-light: #ffffff;
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-container: var(--primary-container);
+  --color-on-primary: var(--on-primary);
+
+  --color-surface: var(--surface);
+  --color-surface-dim: var(--surface-dim);
+  --color-surface-variant: var(--surface-variant);
+  --color-on-surface: var(--on-surface);
+  --color-on-surface-muted: var(--on-surface-muted);
+  --color-outline: var(--outline);
+  --color-scrim: var(--scrim);
+
+  /* Compatibility aliases for existing utility classes */
+  --color-background: var(--surface-dim);
+  --color-foreground: var(--on-surface);
+  --color-card: var(--surface);
+  --color-secondary: var(--surface-variant);
+  --color-muted-foreground: var(--on-surface-muted);
+  --color-border: var(--outline);
+  --color-ring: var(--primary);
+
+  /* Convoy semantic status colors */
+  --color-leading: var(--status-leading);
+  --color-formation: var(--status-formation);
+  --color-drifting: var(--status-drifting);
+  --color-separated: var(--status-separated);
+  --color-arrived: var(--status-arrived);
+  --color-offline: #80868b;
+  --color-caution: var(--status-drifting);
+  --color-alert: var(--status-separated);
+  --color-destructive: var(--status-separated);
+
+  /* 8-color Vehicle Palette (grounded road colors, no AI purple/neon) */
+  --color-v1: #e8710a;
+  --color-v2: #00897b;
+  --color-v3: #0277bd;
+  --color-v4: #6d4c41;
+  --color-v5: #188038;
+  --color-v6: #b06000;
+  --color-v7: #3c4043;
+  --color-v8: #546e7a;
+
+  --shadow-1: var(--elev-1);
+  --shadow-2: var(--elev-2);
+  --shadow-3: var(--elev-3);
+  --shadow-float: var(--elev-2);
+
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
 }
 
 :root {
-  --radius: 14px;
-  --background: #f7f5f0;
-  --foreground: #16201b;
-  --card: #ffffff;
-  --card-foreground: #16201b;
-  --popover: #ffffff;
-  --popover-foreground: #16201b;
-  --primary: #1b5a47;
-  --primary-pressed: #144536;
-  --primary-foreground: #f7f5f0;
-  --secondary: #edeae2;
-  --secondary-foreground: #16201b;
-  --muted: #edeae2;
-  --muted-foreground: #4f5b54;
-  --tertiary: #7b867f;
-  --accent: #edeae2;
-  --accent-foreground: #16201b;
-  --destructive: #b3361b;
-  --destructive-foreground: #ffffff;
-  --border: #e1ddd2;
-  --input: #edeae2;
-  --ring: #1b5a47;
-  --leading: #1e7a4f;
-  --caution: #b7700a;
-  --alert: #b3361b;
-  --info: #2f5d8c;
-  --map-land: #ebe8df;
-  --map-water: #d3dcd8;
-  --map-road: #ffffff;
-  --shadow-float: 0 4px 14px rgb(0 0 0 / 12%);
+  --primary: #1a73e8;
+  --primary-hover: #1765cc;
+  --primary-container: #e8f0fe;
+  --on-primary: #ffffff;
+
+  --surface: #ffffff;
+  --surface-dim: #f1f3f4;
+  --surface-variant: #e8eaed;
+  --on-surface: #202124;
+  --on-surface-muted: #5f6368;
+  --outline: #dadce0;
+  --scrim: rgba(32, 33, 36, 0.48);
+
+  --status-leading: #1a73e8;
+  --status-formation: #1e8e3e;
+  --status-drifting: #e37400;
+  --status-separated: #d93025;
+  --status-arrived: #5f6368;
+
+  --elev-1: 0 1px 2px rgba(60, 64, 67, 0.3), 0 1px 3px 1px rgba(60, 64, 67, 0.15);
+  --elev-2: 0 1px 2px rgba(60, 64, 67, 0.3), 0 2px 6px 2px rgba(60, 64, 67, 0.15);
+  --elev-3: 0 4px 8px 3px rgba(60, 64, 67, 0.15), 0 1px 3px rgba(60, 64, 67, 0.3);
 }
 
 .dark {
-  --background: #000000;
-  --foreground: #ecefea;
-  --card: #0d120f;
-  --card-foreground: #ecefea;
-  --popover: #0d120f;
-  --popover-foreground: #ecefea;
-  --primary: #5fbf9d;
-  --primary-pressed: #4ea586;
-  --primary-foreground: #000000;
-  --secondary: #141a16;
-  --secondary-foreground: #ecefea;
-  --muted: #141a16;
-  --muted-foreground: #a9b3ac;
-  --tertiary: #76817a;
-  --accent: #1e2621;
-  --accent-foreground: #ecefea;
-  --destructive: #ee7b62;
-  --destructive-foreground: #000000;
-  --border: #1f2723;
-  --input: #141a16;
-  --ring: #5fbf9d;
-  --leading: #6fcb93;
-  --caution: #e0a13b;
-  --alert: #ee7b62;
-  --info: #7fa6d1;
-  --map-land: #0a0e0c;
-  --map-water: #060a08;
-  --map-road: #161c19;
+  --primary: #8ab4f8;
+  --primary-hover: #aecbfa;
+  --primary-container: #1f3a5f;
+  --on-primary: #062e6f;
+
+  --surface: #202124;
+  --surface-dim: #171717;
+  --surface-variant: #303134;
+  --on-surface: #e8eaed;
+  --on-surface-muted: #9aa0a6;
+  --outline: #5f6368;
+  --scrim: rgba(0, 0, 0, 0.65);
+
+  --status-leading: #8ab4f8;
+  --status-formation: #81c995;
+  --status-drifting: #fdd663;
+  --status-separated: #f28b82;
+  --status-arrived: #9aa0a6;
+
+  --elev-1: 0 1px 2px rgba(0, 0, 0, 0.6), 0 1px 3px 1px rgba(0, 0, 0, 0.4);
+  --elev-2: 0 1px 2px rgba(0, 0, 0, 0.6), 0 2px 6px 2px rgba(0, 0, 0, 0.45);
+  --elev-3: 0 4px 8px 3px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.6);
 }
 
 @layer base {
   * {
-    border-color: var(--color-border);
+    border-color: var(--outline);
   }
   html {
     scroll-behavior: smooth;
     text-rendering: optimizeLegibility;
   }
   body {
-    background-color: var(--color-background);
-    color: var(--color-foreground);
+    background-color: var(--surface-dim);
+    color: var(--on-surface);
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
 }
 
-@utility shadow-float {
-  box-shadow: var(--shadow-float);
+@utility tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
-@utility overline {
-  font-size: 11px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  font-weight: 500;
-}
+
 @utility ms {
   font-family: "Material Symbols Rounded";
   font-variation-settings:
-    "wght" 500,
+    "FILL" 0,
+    "wght" 400,
+    "GRAD" 0,
     "opsz" 24;
   font-weight: normal;
   font-style: normal;
@@ -170,52 +163,36 @@
   font-feature-settings: "liga";
 }
 
-.rail-chip {
-  transition:
-    left 400ms var(--ease-standard),
-    top 400ms var(--ease-standard);
-  will-change: left, top;
+@utility ms-filled {
+  font-family: "Material Symbols Rounded";
+  font-variation-settings:
+    "FILL" 1,
+    "wght" 400,
+    "GRAD" 0,
+    "opsz" 24;
+  font-weight: normal;
+  font-style: normal;
+  line-height: 1;
+  letter-spacing: normal;
+  text-transform: none;
+  white-space: nowrap;
+  direction: ltr;
+  -webkit-font-feature-settings: "liga";
+  font-feature-settings: "liga";
 }
-.gap-bracket {
-  transition:
-    color 250ms ease-out,
-    border-color 250ms ease-out;
-}
-.banner-in {
-  animation: banner-in 220ms ease-out both;
-  will-change: opacity, transform;
-}
-@keyframes banner-in {
-  from {
-    opacity: 0;
-    transform: translateY(-12px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-.ptt-ring {
-  animation: ptt-ring 1200ms ease-out infinite;
-  will-change: transform, opacity;
-}
-@keyframes ptt-ring {
-  from {
+
+@keyframes pulse-halo {
+  0%,
+  100% {
     transform: scale(1);
-    opacity: 0.5;
+    opacity: 0.4;
   }
-  to {
-    transform: scale(1.9);
-    opacity: 0;
+  50% {
+    transform: scale(1.25);
+    opacity: 0.15;
   }
 }
-.sos-fill {
-  transition: stroke-dashoffset 1200ms linear;
-}
-.screen-in {
-  animation: screen-in 240ms var(--ease-standard) both;
-  will-change: opacity, transform;
-}
+
 @keyframes screen-in {
   from {
     opacity: 0;
@@ -227,16 +204,17 @@
   }
 }
 
+.screen-in {
+  animation: screen-in 250ms var(--ease-standard) both;
+}
+
+.pulse-halo {
+  animation: pulse-halo 2s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .rail-chip,
-  .gap-bracket {
-    transition-duration: 1ms;
-  }
-  .ptt-ring,
-  .banner-in,
-  .screen-in {
+  .screen-in,
+  .pulse-halo {
     animation: none;
   }
 }
-
-/* Google sign-in button: Google's branding colors (light theme / dark theme) */

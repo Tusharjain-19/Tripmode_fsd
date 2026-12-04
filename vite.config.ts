@@ -1,21 +1,46 @@
+import path from "node:path";
 import { defineConfig } from "vite";
-import { tanstackStart } from "@tanstack/react-start/plugin/vite";
-import viteReact from "@vitejs/plugin-react";
+import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
-import { nitro } from "nitro/vite";
 
-export default defineConfig(({ command }) => ({
+export default defineConfig({
+  plugins: [tailwindcss(), react()],
   resolve: {
-    dedupe: ["react", "react-dom", "@tanstack/react-router", "@tanstack/react-start"],
-    tsconfigPaths: true,
+    alias: {
+      "@": path.resolve(__dirname, "./src"),
+    },
+    dedupe: ["react", "react-dom", "react-router-dom"],
+  },
+  optimizeDeps: {
+    include: [
+      "react",
+      "react-dom",
+      "react/jsx-runtime",
+      "react-router-dom",
+      "zustand",
+      "socket.io-client",
+      "qrcode.react",
+      "three",
+      "three/examples/jsm/loaders/GLTFLoader.js",
+      "three/examples/jsm/utils/SkeletonUtils.js",
+      "maplibre-gl",
+      "osrm-text-instructions",
+    ],
   },
   server: {
     host: "0.0.0.0",
     port: 5173,
     strictPort: true,
-    hmr: {
-      host: "localhost",
-      port: 5173,
+    allowedHosts: [".trycloudflare.com"],
+    proxy: {
+      "/api": {
+        target: "http://localhost:5000",
+        changeOrigin: true,
+      },
+      "/socket.io": {
+        target: "http://localhost:5000",
+        ws: true,
+      },
     },
   },
   build: {
@@ -23,12 +48,4 @@ export default defineConfig(({ command }) => ({
     cssMinify: true,
     reportCompressedSize: false,
   },
-  plugins: [
-    tailwindcss(),
-    tanstackStart({
-      server: { entry: "server" },
-    }),
-    viteReact(),
-    command === "build" && nitro({ defaultPreset: "cloudflare-module" }),
-  ].filter(Boolean),
-}));
+});

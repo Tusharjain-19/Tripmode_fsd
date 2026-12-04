@@ -74,7 +74,9 @@ export function parseSosCoords(body: string): { lat: number; lng: number; mapsUr
   }
 
   // 2. Match explicit "Location 28.6139, 77.2090" or "at 28.6139, 77.2090"
-  const locMatch = body.match(/(?:Location|at|coords?|near)\s+(-?\d{1,3}\.\d+)[,\s]+(-?\d{1,3}\.\d+)/i);
+  const locMatch = body.match(
+    /(?:Location|at|coords?|near)\s+(-?\d{1,3}\.\d+)[,\s]+(-?\d{1,3}\.\d+)/i,
+  );
   if (locMatch) {
     const lat = parseFloat(locMatch[1]!);
     const lng = parseFloat(locMatch[2]!);
@@ -118,4 +120,3 @@ export function haversineDistanceM(from: LngLat, to: LngLat): number {
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   return R * c;
 }
-

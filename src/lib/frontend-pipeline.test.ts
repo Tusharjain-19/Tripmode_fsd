@@ -196,6 +196,18 @@ describe("Geocoding & Route calculation resilience", () => {
     const results = await searchPlaces("jaipur");
     expect(results.length).toBeGreaterThan(0);
     expect(results[0]?.name).toBe("Jaipur");
+
+    const bms = await searchPlaces("bmsce");
+    expect(bms.some((p) => p.name.includes("BMS College"))).toBe(true);
+
+    const airports = await searchPlaces("airport");
+    expect(airports.length).toBeGreaterThanOrEqual(4);
+
+    const stations = await searchPlaces("railway station");
+    expect(stations.length).toBeGreaterThanOrEqual(4);
+
+    const malls = await searchPlaces("mall");
+    expect(malls.length).toBeGreaterThanOrEqual(4);
   }, 10000);
 
   it("fetchRoutes returns valid route corridors with distance and duration", async () => {

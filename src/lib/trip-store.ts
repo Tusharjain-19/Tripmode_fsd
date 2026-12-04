@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import type { AvatarId } from "./avatars";
 
 export const VEHICLE_COLORS = ["v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8"] as const;
 export type VehicleColor = (typeof VEHICLE_COLORS)[number];
@@ -15,6 +16,12 @@ export const ON_VEHICLE: Record<VehicleColor, "dark" | "light"> = {
 };
 export type Role = "driver" | "passenger";
 
+export type TripWaypoint = {
+  name: string;
+  lng: number;
+  lat: number;
+};
+
 export type TripConfig = {
   /** Server id once the trip exists in the backend. */
   id?: string;
@@ -22,6 +29,7 @@ export type TripConfig = {
   name: string;
   origin: string;
   destination: string;
+  waypoints?: TripWaypoint[];
   routeIndex: number;
   thresholdKm: 2 | 3 | 5;
   alertsBy: "everyone" | "host";
@@ -35,6 +43,7 @@ export type Me = {
   displayName: string;
   vehicleLabel: string;
   color: VehicleColor;
+  avatar?: { id: AvatarId; colour: string };
   role: Role;
   vehicleType: "car" | "bike";
   consentAt: number | null;
@@ -64,6 +73,7 @@ let state: State = {
     displayName: "",
     vehicleLabel: "",
     color: "v1",
+    avatar: { id: "puck", colour: "#1E9BFF" },
     role: "driver",
     vehicleType: "car",
     consentAt: null,

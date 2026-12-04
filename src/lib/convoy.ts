@@ -199,8 +199,11 @@ export function calculateRegroupSpeed(
   const effectiveTailSpeed = Math.max(30, tailSpeedKmh);
 
   // Speed delta needed in km/h: (excessKm / (targetMinutes / 60))
-  const neededSpeedDeltaKmh = (excess / 1000) / (targetMinutes / 60);
-  const targetLeaderSpeed = Math.max(35, Math.min(leaderSpeedKmh, Math.round(effectiveTailSpeed - neededSpeedDeltaKmh)));
+  const neededSpeedDeltaKmh = excess / 1000 / (targetMinutes / 60);
+  const targetLeaderSpeed = Math.max(
+    35,
+    Math.min(leaderSpeedKmh, Math.round(effectiveTailSpeed - neededSpeedDeltaKmh)),
+  );
 
   return {
     shouldSlowDown: currentGapM > thresholdM * 1.3 && leaderSpeedKmh > 40,
@@ -232,7 +235,7 @@ export function calculateDisciplineScore(
   const rawScore = Math.max(20, Math.round(inFormationRatio * 100 - strayPenalty));
 
   let grade: "A+" | "A" | "B" | "C" = "A+";
-  if (rawScore >= 90) grade = "A+" ;
+  if (rawScore >= 90) grade = "A+";
   else if (rawScore >= 80) grade = "A";
   else if (rawScore >= 65) grade = "B";
   else grade = "C";

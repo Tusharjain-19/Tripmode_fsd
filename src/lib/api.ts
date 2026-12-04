@@ -1,0 +1,110 @@
+const TOKEN_KEY = "tripmode.authToken";
+
+export class ApiError extends Error {
+  status: number;
+  code: string;
+
+  constructor(status: number, message: string, code = "API_ERROR") {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export function getApiBase(): string {
+  if (typeof import.meta !== "undefined" && import.meta.env?.["VITE_API_URL"]) {
+    return String(import.meta.env["VITE_API_URL"]).replace(/\/$/, "");
+  }
+  return "";
+}
+
+export function getAuthToken(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return sessionStorage.getItem(TOKEN_KEY) ?? localStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setAuthToken(token: string | null, sessionOnly = false): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (!token) {
+      sessionStorage.removeItem(TOKEN_KEY);
+      localStorage.removeItem(TOKEN_KEY);
+    } else if (sessionOnly) {
+      sessionStorage.setItem(TOKEN_KEY, token);
+    } else {
+      sessionStorage.removeItem(TOKEN_KEY);
+      localStorage.setItem(TOKEN_KEY, token);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+async function refreshGuestToken(): Promise<string | null> {
+  try {
+    const res = await fetch(`${getApiBase()}/api/auth/guest`, { method: "POST" });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { token?: string };
+    if (data.token) {
+      setAuthToken(data.token);
+      return data.token;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/** Fetch wrapper with Bearer token, structured ApiError, and automatic 401 guest retry (once). */
+export async function apiFetch<T>(
+  path: string,
+  init: RequestInit = {},
+  _retried = false,
+): Promise<T> {
+  const token = getAuthToken();
+  const headers = new Headers(init.headers);
+  if (!headers.has("Content-Type") && init.body) {
+    headers.set("Content-Type", "application/json");
+  }
+  if (token) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+
+  const res = await fetch(`${getApiBase()}${path}`, { ...init, headers });
+
+  // On 401, clear expired token, mint a fresh guest token once, and retry once
+  if (res.status === 401 && !_retried && !path.startsWith("/api/auth/")) {
+    setAuthToken(null);
+    const nextToken = await refreshGuestToken();
+    if (nextToken) {
+      return apiFetch<T>(path, init, true);
+    }
+  }
+
+  const text = await res.text();
+  let data: (T & { error?: string; code?: string }) | null = null;
+  if (text) {
+    try {
+      data = JSON.parse(text) as T & { error?: string; code?: string };
+    } catch {
+      const looksHtml = text.trimStart().startsWith("<");
+      throw new ApiError(
+        res.status || 502,
+        looksHtml
+          ? `Server returned an unexpected response (${res.status || "offline"}). Is the API server running?`
+          : `Invalid JSON response from server (${res.status}).`,
+        "INVALID_JSON",
+      );
+    }
+  }
+
+  if (!res.ok) {
+    throw new ApiError(res.status, data?.error || `Request failed (${res.status})`, data?.code);
+  }
+  return (data ?? {}) as T;
+}

@@ -1,4 +1,5 @@
 // Turn-by-turn guidance from OSRM steps. Formatting is pure and unit-tested.
+import { cacheGetPersistent, cacheSetPersistent } from "./cache";
 import type { LngLat } from "./geo";
 
 export type NavStep = {
@@ -73,7 +74,9 @@ export async function fetchGuidance(
       };
       const r = j.routes?.[0];
       if (j.code === "Ok" && r) {
-        const coords: LngLat[] = (r.geometry?.coordinates ?? []).map((c) => [c[0]!, c[1]!] as LngLat);
+        const coords: LngLat[] = (r.geometry?.coordinates ?? []).map(
+          (c) => [c[0]!, c[1]!] as LngLat,
+        );
         const legs: NavLeg[] = (r.legs ?? []).map((l) => ({
           distanceM: l.distance,
           durationS: l.duration,
@@ -97,13 +100,7 @@ export async function fetchGuidance(
           legs,
           steps,
         };
-        try {
-          if (typeof localStorage !== "undefined") {
-            localStorage.setItem("tripmode.cachedGuidance", JSON.stringify(routeResult));
-          }
-        } catch {
-          // ignore
-        }
+        cacheSetPersistent("guidance:latest", routeResult, 48 * 60 * 60 * 1000);
         return routeResult;
       }
     } catch (e) {
@@ -115,16 +112,8 @@ export async function fetchGuidance(
   }
 
   // Fallback to offline cached route maneuvers when in cellular dead zone
-  try {
-    if (typeof localStorage !== "undefined") {
-      const cached = localStorage.getItem("tripmode.cachedGuidance");
-      if (cached) {
-        return JSON.parse(cached) as NavRoute;
-      }
-    }
-  } catch {
-    // ignore
-  }
+  const cached = cacheGetPersistent<NavRoute>("guidance:latest");
+  if (cached) return cached;
 
   throw new Error(lastError);
 }

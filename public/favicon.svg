@@ -1,19 +1,25 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120" fill="none">
-  <!-- Precision Instrument Rounded Squircle Background -->
-  <rect width="120" height="120" rx="28" fill="#143D30" />
-  <rect x="1" y="1" width="118" height="118" rx="27" stroke="#F7F5F0" stroke-opacity="0.1" stroke-width="1.5" />
+  <defs>
+    <linearGradient id="tmTile" x1="16" y1="8" x2="104" y2="112" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1A73E8" />
+      <stop offset="100%" stop-color="#1557B0" />
+    </linearGradient>
+  </defs>
 
-  <!-- Subtle Speed & Alignment Centerline -->
-  <line x1="60" y1="16" x2="60" y2="104" stroke="#F7F5F0" stroke-opacity="0.15" stroke-width="2" stroke-linecap="round" stroke-dasharray="4 6" />
+  <!-- Google Maps-grade Cobalt Squircle Tile (design.md §2.1 & §4.8) -->
+  <rect width="120" height="120" rx="28" fill="url(#tmTile)" />
+  <rect x="1" y="1" width="118" height="118" rx="27" stroke="#FFFFFF" stroke-opacity="0.2" stroke-width="1.5" />
 
-  <!-- Lead Convoy Vanguard (Vehicle 1 - Pure Warm White) -->
-  <path d="M 60 22 L 86 58 L 60 50 L 34 58 Z" fill="#F7F5F0" />
-  <circle cx="60" cy="40" r="3" fill="#143D30" />
+  <!-- Route Alignment Centerline -->
+  <line x1="60" y1="16" x2="60" y2="104" stroke="#FFFFFF" stroke-opacity="0.26" stroke-width="2" stroke-linecap="round" stroke-dasharray="4 6" />
 
-  <!-- Escort Convoy Vehicle (Vehicle 2 - Okabe-Ito Sky Blue) -->
-  <path d="M 60 56 L 79 80 L 60 73 L 41 80 Z" fill="#56B4E9" />
-  <circle cx="60" cy="67" r="2.5" fill="#143D30" />
+  <!-- Lead Convoy Vehicle (Pure White with Primary Blue Beacon) -->
+  <path d="M 60 22 L 86 58 L 60 50 L 34 58 Z" fill="#FFFFFF" />
+  <circle cx="60" cy="40" r="3.2" fill="#1A73E8" />
 
-  <!-- Sweep Convoy Vehicle (Vehicle 3 - Okabe-Ito Warm Amber) -->
-  <path d="M 60 78 L 72 96 L 60 91 L 48 96 Z" fill="#E69F00" />
+  <!-- Host Escort Vehicle (design.md §2.4 Host Default Orange with White Collar) -->
+  <path d="M 60 56 L 79 80 L 60 73 L 41 80 Z" fill="#E8710A" stroke="#FFFFFF" stroke-width="2" stroke-linejoin="round" />
+
+  <!-- Formation Sweep Vehicle (design.md §2.3 In Formation Green) -->
+  <path d="M 60 79 L 73 97 L 60 92 L 47 97 Z" fill="#81C995" stroke="#1557B0" stroke-width="1.2" stroke-linejoin="round" />
 </svg>

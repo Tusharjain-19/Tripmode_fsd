@@ -1,0 +1,796 @@
+import bbox from "@turf/bbox";
+import { lineString } from "@turf/helpers";
+import * as maplibregl from "maplibre-gl";
+import { setWorkerUrl, type GeoJSONSource, type Map as MLMap, type Marker } from "maplibre-gl";
+import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
+import "maplibre-gl/dist/maplibre-gl.css";
+import { useEffect, useRef, useState } from "react";
+import type { AvatarId } from "@/lib/avatars";
+import type { LngLat } from "@/lib/geo";
+import type { TrafficFeature } from "@/lib/traffic";
+import type { VehicleColor } from "@/lib/trip-store";
+import { cn } from "@/lib/utils";
+import { VehicleLayer2D } from "./map/VehicleLayer2D";
+import type { VehicleLayer3D, VehicleState3D } from "./map/VehicleLayer3D";
+import { Icon, VEHICLE_HEX, type ConvoyStatus } from "./UI";
+
+setWorkerUrl(workerUrl);
+
+const LIGHT_STYLE = "https://tiles.openfreemap.org/styles/liberty";
+const DARK_STYLE = "https://tiles.openfreemap.org/styles/dark";
+
+export type VehicleMarker = {
+  id: string;
+  lat: number;
+  lng: number;
+  heading?: number | null;
+  speedKmh?: number;
+  color: VehicleColor;
+  avatarId?: AvatarId;
+  avatarColour?: string;
+  vehicleType?: "car" | "bike";
+  status: ConvoyStatus;
+  label: string;
+  gapText?: string;
+  isMe?: boolean;
+  accuracyM?: number;
+  online?: boolean;
+  onClick?: () => void;
+};
+
+export type MapStop = {
+  id: string;
+  name: string;
+  lat: number;
+  lng: number;
+};
+
+export type MapWaypoint = {
+  id: string;
+  name: string;
+  lat: number;
+  lng: number;
+};
+
+export type MapPoi = {
+  id: string;
+  name: string;
+  category: string;
+  icon: string;
+  lat: number;
+  lng: number;
+  distanceM: number;
+};
+
+export type SosMarker = {
+  lng: number;
+  lat: number;
+  label: string;
+};
+
+export type AlternativeCallout = {
+  index: number;
+  label: string;
+  tone?: "faster" | "similar" | "slower";
+  hasTolls?: boolean;
+  coord: LngLat;
+};
+
+export type AlternativePath = LngLat[] | { index: number; coords: LngLat[] };
+
+export type CameraMode = "follow" | "overview" | "free";
+export type QualityPref = "auto" | "on" | "off";
+
+function isNightNow(): boolean {
+  return typeof document !== "undefined" && document.documentElement.classList.contains("dark");
+}
+
+function isLowEndDevice(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const cores = navigator.hardwareConcurrency ?? 8;
+  const mem = (navigator as unknown as { deviceMemory?: number }).deviceMemory ?? 8;
+  return cores <= 4 && mem <= 4;
+}
+
+function hasWebGL2(): boolean {
+  if (typeof document === "undefined") return false;
+  try {
+    const c = document.createElement("canvas");
+    return Boolean(c.getContext("webgl2"));
+  } catch {
+    return false;
+  }
+}
+
+export function ConvoyMap({
+  mode = "preview",
+  route,
+  agreedRoute = [],
+  trafficFeatures = [],
+  alternatives = [],
+  alternativeCallouts = [],
+  onSelectAlternative,
+  vehicles = [],
+  stops = [],
+  waypoints = [],
+  pois = [],
+  onSelectPoi,
+  sosMarker = null,
+  focusTarget = null,
+  routeFitTrigger = 0,
+  camera = "overview",
+  onCameraChange,
+  meId,
+  interactive = true,
+  qualityPref = "auto",
+  onQualityDowngrade,
+  className,
+}: {
+  mode?: "preview" | "live";
+  route: LngLat[];
+  agreedRoute?: LngLat[];
+  trafficFeatures?: TrafficFeature[];
+  alternatives?: AlternativePath[];
+  alternativeCallouts?: AlternativeCallout[];
+  onSelectAlternative?: (index: number) => void;
+  vehicles?: VehicleMarker[];
+  stops?: MapStop[];
+  waypoints?: MapWaypoint[];
+  pois?: MapPoi[];
+  onSelectPoi?: (poi: MapPoi) => void;
+  sosMarker?: SosMarker | null;
+  focusTarget?: { lng: number; lat: number; key: number } | null;
+  routeFitTrigger?: number;
+  camera?: CameraMode;
+  onCameraChange?: (next: CameraMode) => void;
+  meId?: string;
+  interactive?: boolean;
+  qualityPref?: QualityPref;
+  onQualityDowngrade?: () => void;
+  className?: string;
+}) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<MLMap | null>(null);
+  const styleReadyRef = useRef(false);
+  const layer3dRef = useRef<VehicleLayer3D | null>(null);
+  const layer2dRef = useRef<VehicleLayer2D | null>(null);
+  const stopMarkersRef = useRef<Map<string, Marker>>(new Map());
+  const poiMarkersRef = useRef<Map<string, Marker>>(new Map());
+  const sosMarkerRef = useRef<Marker | null>(null);
+  const calloutMarkersRef = useRef<Marker[]>([]);
+  const endpointMarkersRef = useRef<{ origin?: Marker; dest?: Marker; waypoints: Marker[] }>({
+    waypoints: [],
+  });
+  const [fpsLow, setFpsLow] = useState(false);
+
+  const dataRef = useRef({
+    route,
+    agreedRoute,
+    trafficFeatures,
+    alternatives,
+    onSelectAlternative,
+  });
+  dataRef.current = { route, agreedRoute, trafficFeatures, alternatives, onSelectAlternative };
+
+  const shouldUse3D =
+    mode === "live" &&
+    qualityPref !== "off" &&
+    !fpsLow &&
+    hasWebGL2() &&
+    (qualityPref === "on" || !isLowEndDevice());
+
+  const syncRouteLayers = () => {
+    const m = mapRef.current;
+    if (!m || !styleReadyRef.current) return;
+
+    const {
+      route: curRoute,
+      agreedRoute: curAgreed,
+      trafficFeatures: curTraffic,
+      alternatives: curAlts,
+    } = dataRef.current;
+
+    for (const layer of m.getStyle()?.layers ?? []) {
+      if (layer.type === "fill-extrusion") {
+        try {
+          m.setLayoutProperty(layer.id, "visibility", "none");
+        } catch {
+          // ignore
+        }
+      } else if (layer.id.includes("poi")) {
+        try {
+          m.setLayerZoomRange(layer.id, 14, 24);
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    // Keep map tiles crisp flat 2D (no 3D extruded buildings); only cars & bikes render in 3D.
+
+    if (!m.getSource("agreed-route")) {
+      m.addSource("agreed-route", {
+        type: "geojson",
+        data: { type: "FeatureCollection", features: [] },
+      });
+      m.addLayer({
+        id: "agreed-route-line",
+        type: "line",
+        source: "agreed-route",
+        paint: {
+          "line-color": "#9AA0A6",
+          "line-width": 4,
+          "line-dasharray": [2, 2],
+          "line-opacity": 0.55,
+        },
+      });
+    }
+
+    if (!m.getSource("alt-routes")) {
+      m.addSource("alt-routes", {
+        type: "geojson",
+        data: { type: "FeatureCollection", features: [] },
+      });
+      m.addLayer({
+        id: "alt-routes-casing",
+        type: "line",
+        source: "alt-routes",
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": "#9AA0A6", "line-width": 9 },
+      });
+      m.addLayer({
+        id: "alt-routes-line",
+        type: "line",
+        source: "alt-routes",
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": "#BDC1C6", "line-width": 6 },
+      });
+
+      m.on("click", "alt-routes-line", (e) => {
+        const idx = e.features?.[0]?.properties?.["idx"];
+        if (typeof idx === "number") dataRef.current.onSelectAlternative?.(idx);
+      });
+    }
+
+    if (!m.getSource("main-route")) {
+      m.addSource("main-route", {
+        type: "geojson",
+        data: { type: "FeatureCollection", features: [] },
+      });
+      m.addLayer({
+        id: "main-route-casing",
+        type: "line",
+        source: "main-route",
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": "#1557B0", "line-width": 9 },
+      });
+      m.addLayer({
+        id: "main-route-line",
+        type: "line",
+        source: "main-route",
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": "#1A73E8", "line-width": 6 },
+      });
+    }
+
+    if (!m.getSource("route-traffic")) {
+      m.addSource("route-traffic", {
+        type: "geojson",
+        data: { type: "FeatureCollection", features: [] },
+      });
+      m.addLayer({
+        id: "route-traffic-line",
+        type: "line",
+        source: "route-traffic",
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": ["get", "color"], "line-width": 6 },
+      });
+    }
+
+    const agreedSrc = m.getSource("agreed-route") as GeoJSONSource | undefined;
+    if (agreedSrc) {
+      agreedSrc.setData(
+        curAgreed.length >= 2
+          ? {
+              type: "Feature",
+              properties: {},
+              geometry: { type: "LineString", coordinates: curAgreed },
+            }
+          : { type: "FeatureCollection", features: [] },
+      );
+    }
+
+    const altSrc = m.getSource("alt-routes") as GeoJSONSource | undefined;
+    if (altSrc) {
+      altSrc.setData({
+        type: "FeatureCollection",
+        features: curAlts
+          .map((item, idx) =>
+            Array.isArray(item)
+              ? { index: idx, coords: item }
+              : { index: item.index, coords: item.coords },
+          )
+          .filter((item) => item.coords.length >= 2)
+          .map((item) => ({
+            type: "Feature" as const,
+            properties: { idx: item.index },
+            geometry: { type: "LineString" as const, coordinates: item.coords },
+          })),
+      });
+    }
+
+    const mainSrc = m.getSource("main-route") as GeoJSONSource | undefined;
+    if (mainSrc) {
+      mainSrc.setData(
+        curRoute.length >= 2
+          ? {
+              type: "Feature",
+              properties: {},
+              geometry: { type: "LineString", coordinates: curRoute },
+            }
+          : { type: "FeatureCollection", features: [] },
+      );
+    }
+
+    const trafficSrc = m.getSource("route-traffic") as GeoJSONSource | undefined;
+    if (trafficSrc) {
+      trafficSrc.setData({
+        type: "FeatureCollection",
+        features: curTraffic,
+      });
+    }
+  };
+
+  // Initialize MapLibre once
+  useEffect(() => {
+    if (!containerRef.current || mapRef.current) return;
+    const useDark =
+      mode === "live" ? isNightNow() : document.documentElement.classList.contains("dark");
+
+    const m = new maplibregl.Map({
+      container: containerRef.current,
+      style: useDark ? DARK_STYLE : LIGHT_STYLE,
+      center: route[0] ?? [75.7873, 26.9124],
+      zoom: mode === "live" ? 16 : 6,
+      pitch: mode === "live" ? 38 : 0,
+      interactive,
+      attributionControl: false,
+    });
+
+    m.addControl(new maplibregl.AttributionControl({ compact: true }), "bottom-left");
+
+    const ro =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => {
+            m.resize();
+          })
+        : null;
+    ro?.observe(containerRef.current);
+
+    m.on("load", () => {
+      styleReadyRef.current = true;
+      syncRouteLayers();
+    });
+
+    m.on("style.load", () => {
+      styleReadyRef.current = true;
+      syncRouteLayers();
+      if (layer3dRef.current && !m.getLayer("vehicles-3d")) {
+        try {
+          m.addLayer(layer3dRef.current);
+        } catch {
+          // ignore
+        }
+      }
+    });
+
+    m.on("dragstart", () => {
+      onCameraChange?.("free");
+    });
+
+    const observer = new MutationObserver(() => {
+      const darkNow = document.documentElement.classList.contains("dark");
+      styleReadyRef.current = false;
+      m.setStyle(darkNow ? DARK_STYLE : LIGHT_STYLE);
+    });
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+
+    mapRef.current = m;
+    const stopMarkers = stopMarkersRef.current;
+    const poiMarkers = poiMarkersRef.current;
+    const endpoints = endpointMarkersRef.current;
+
+    return () => {
+      ro?.disconnect();
+      observer.disconnect();
+      layer2dRef.current?.dispose();
+      layer2dRef.current = null;
+      if (layer3dRef.current && m.getLayer("vehicles-3d")) {
+        m.removeLayer("vehicles-3d");
+      }
+      layer3dRef.current = null;
+      stopMarkers.forEach((mk) => mk.remove());
+      stopMarkers.clear();
+      poiMarkers.forEach((mk) => mk.remove());
+      poiMarkers.clear();
+      sosMarkerRef.current?.remove();
+      sosMarkerRef.current = null;
+      calloutMarkersRef.current.forEach((mk) => mk.remove());
+      calloutMarkersRef.current = [];
+      endpoints.origin?.remove();
+      endpoints.dest?.remove();
+      endpoints.waypoints.forEach((w) => w.remove());
+      m.remove();
+      mapRef.current = null;
+      styleReadyRef.current = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // FPS Monitor for auto-downgrade from 3D to 2D on weak devices (NAV_3D.md §2.4)
+  useEffect(() => {
+    if (!shouldUse3D || qualityPref === "on") return;
+    let frames = 0;
+    let lowSeconds = 0;
+    let lastCheck = performance.now();
+    let rafId = 0;
+
+    const tick = (now: number) => {
+      frames += 1;
+      if (now - lastCheck >= 1000) {
+        const fps = (frames * 1000) / (now - lastCheck);
+        frames = 0;
+        lastCheck = now;
+        lowSeconds = fps < 25 ? lowSeconds + 1 : 0;
+        if (lowSeconds >= 5) {
+          setFpsLow(true);
+          onQualityDowngrade?.();
+          return;
+        }
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [shouldUse3D, qualityPref, onQualityDowngrade]);
+
+  // Sync vehicles via lazy-loaded VehicleLayer3D or VehicleLayer2D fallback
+  useEffect(() => {
+    const m = mapRef.current;
+    if (!m) return;
+
+    const mapped: VehicleState3D[] = vehicles.map((v) => ({
+      id: v.id,
+      avatar: v.avatarId ?? "puck",
+      colour: v.avatarColour ?? VEHICLE_HEX[v.color],
+      lng: v.lng,
+      lat: v.lat,
+      headingDeg: v.heading ?? 0,
+      status: v.status,
+      label: v.label,
+      ...(v.gapText ? { gapText: v.gapText } : {}),
+      isMe: Boolean(v.isMe || v.id === meId),
+      online: v.online !== false,
+      ...(v.accuracyM != null ? { accuracyM: v.accuracyM } : {}),
+      ...(v.onClick ? { onClick: v.onClick } : {}),
+    }));
+
+    const use3dNow = shouldUse3D && (mode === "live" || m.getZoom() >= 13);
+
+    if (use3dNow) {
+      layer2dRef.current?.dispose();
+      layer2dRef.current = null;
+      if (!layer3dRef.current) {
+        void import("./map/VehicleLayer3D").then(({ VehicleLayer3D }) => {
+          if (!mapRef.current) return;
+          const layer = new VehicleLayer3D();
+          layer3dRef.current = layer;
+          const add = () => {
+            if (!mapRef.current?.getLayer("vehicles-3d")) {
+              mapRef.current?.addLayer(layer);
+            }
+            layer.syncAll(mapped);
+          };
+          if (styleReadyRef.current) add();
+          else mapRef.current.once("style.load", add);
+        });
+      } else {
+        layer3dRef.current.syncAll(mapped);
+      }
+    } else {
+      if (layer3dRef.current && m.getLayer("vehicles-3d")) {
+        m.removeLayer("vehicles-3d");
+        layer3dRef.current = null;
+      }
+      if (!layer2dRef.current) layer2dRef.current = new VehicleLayer2D(m);
+      layer2dRef.current.syncAll(mapped);
+    }
+  }, [vehicles, meId, shouldUse3D, mode]);
+
+  // Sync route lines, waypoints, origin/dest, and alternative route callout bubbles
+  useEffect(() => {
+    syncRouteLayers();
+    const m = mapRef.current;
+    if (!m) return;
+
+    endpointMarkersRef.current.origin?.remove();
+    endpointMarkersRef.current.dest?.remove();
+    endpointMarkersRef.current.waypoints.forEach((w) => w.remove());
+    endpointMarkersRef.current = { waypoints: [] };
+
+    if (route.length >= 2) {
+      const start = route[0]!;
+      const end = route[route.length - 1]!;
+
+      if (mode === "preview") {
+        const oEl = document.createElement("div");
+        oEl.className = "h-3.5 w-3.5 rounded-full bg-white border-[3px] border-[#202124] shadow-md";
+        endpointMarkersRef.current.origin = new maplibregl.Marker({ element: oEl })
+          .setLngLat(start)
+          .addTo(m);
+      }
+
+      waypoints.forEach((wp, idx) => {
+        const wEl = document.createElement("div");
+        wEl.className =
+          "h-6 w-6 rounded-full bg-surface border-2 border-primary text-primary text-[11px] font-bold flex items-center justify-center shadow-md";
+        wEl.textContent = String(idx + 1);
+        wEl.title = wp.name;
+        endpointMarkersRef.current.waypoints.push(
+          new maplibregl.Marker({ element: wEl }).setLngLat([wp.lng, wp.lat]).addTo(m),
+        );
+      });
+
+      const dEl = document.createElement("div");
+      dEl.className =
+        "h-6 w-6 rounded-full bg-[#D93025] border-2 border-white text-white flex items-center justify-center shadow-md";
+      dEl.innerHTML = '<span class="ms text-[14px]">location_on</span>';
+      endpointMarkersRef.current.dest = new maplibregl.Marker({ element: dEl })
+        .setLngLat(end)
+        .addTo(m);
+    }
+
+    calloutMarkersRef.current.forEach((mk) => mk.remove());
+    calloutMarkersRef.current = alternativeCallouts.map((c) => {
+      const el = document.createElement("button");
+      el.type = "button";
+      const toneClass =
+        c.tone === "faster"
+          ? "bg-[#1E8E3E] text-white border-[#1E8E3E]"
+          : c.tone === "similar"
+            ? "bg-surface text-primary border-primary/50"
+            : "bg-surface text-on-surface border-outline";
+      el.className = `rounded-full border px-2.5 py-1 text-[11px] font-semibold shadow-2 flex items-center gap-1 cursor-pointer hover:scale-105 transition-transform whitespace-nowrap ${toneClass}`;
+      if (c.hasTolls) {
+        const tollIc = document.createElement("span");
+        tollIc.className = "ms text-[13px]";
+        tollIc.textContent = "toll";
+        el.append(tollIc);
+      } else if (c.tone === "similar" || c.tone === "faster") {
+        const routeIc = document.createElement("span");
+        routeIc.className = "ms text-[13px]";
+        routeIc.textContent = "alt_route";
+        el.append(routeIc);
+      }
+      const txt = document.createElement("span");
+      txt.textContent = c.label;
+      el.append(txt);
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        onSelectAlternative?.(c.index);
+      });
+      return new maplibregl.Marker({ element: el }).setLngLat(c.coord).addTo(m);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [route, agreedRoute, trafficFeatures, alternatives, waypoints, alternativeCallouts]);
+
+  // Camera modes (NAV_3D.md §1.4: pitch 60, dynamic zoom 17 -> 15.5, lower-third padding)
+  useEffect(() => {
+    const m = mapRef.current;
+    if (!m || camera === "free") return;
+
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const duration = reducedMotion ? 0 : 750;
+
+    if (camera === "follow") {
+      const me = vehicles.find((v) => v.id === meId || v.isMe);
+      if (me) {
+        const speedKmh = me.speedKmh ?? 0;
+        const targetZoom = speedKmh >= 40 ? 15.5 : 17;
+        const containerH = containerRef.current?.clientHeight ?? 600;
+        m.easeTo({
+          center: [me.lng, me.lat],
+          bearing: me.heading ?? 0,
+          pitch: mode === "live" ? 38 : 0,
+          zoom: targetZoom,
+          padding:
+            mode === "live"
+              ? { top: Math.round(containerH * 0.34), bottom: 40, left: 0, right: 0 }
+              : { top: 0, bottom: 0, left: 0, right: 0 },
+          duration,
+        });
+        return;
+      }
+    }
+
+    const coords: LngLat[] = [...route, ...vehicles.map((v) => [v.lng, v.lat] as LngLat)];
+    if (coords.length >= 2) {
+      const [minX, minY, maxX, maxY] = bbox(lineString(coords));
+      m.fitBounds(
+        [
+          [minX, minY],
+          [maxX, maxY],
+        ],
+        {
+          padding: mode === "preview" ? 48 : 80,
+          pitch: 0,
+          bearing: 0,
+          maxZoom: 14,
+          duration: reducedMotion ? 0 : 400,
+        },
+      );
+    }
+  }, [camera, mode, route, vehicles, meId]);
+
+  // Sync pitstop pins
+  useEffect(() => {
+    const m = mapRef.current;
+    if (!m) return;
+
+    const activeIds = new Set(stops.map((s) => s.id));
+    for (const [id, mk] of stopMarkersRef.current.entries()) {
+      if (!activeIds.has(id)) {
+        mk.remove();
+        stopMarkersRef.current.delete(id);
+      }
+    }
+
+    for (const s of stops) {
+      let mk = stopMarkersRef.current.get(s.id);
+      if (!mk) {
+        const el = document.createElement("div");
+        el.className =
+          "rounded-full bg-surface text-on-surface border border-outline px-2.5 py-1 text-[11px] font-medium shadow-2 flex items-center gap-1";
+        const iconSpan = document.createElement("span");
+        iconSpan.className = "ms text-[14px] text-primary";
+        iconSpan.textContent = "local_gas_station";
+        const nameSpan = document.createElement("span");
+        nameSpan.textContent = s.name;
+        el.append(iconSpan, nameSpan);
+        mk = new maplibregl.Marker({ element: el }).setLngLat([s.lng, s.lat]).addTo(m);
+        stopMarkersRef.current.set(s.id, mk);
+      } else {
+        mk.setLngLat([s.lng, s.lat]);
+      }
+    }
+  }, [stops]);
+
+  // Filtered Google Maps category POIs (Petrol pumps, Food, Hospitals, etc.)
+  useEffect(() => {
+    const m = mapRef.current;
+    if (!m) return;
+
+    const poiBg: Record<string, string> = {
+      fuel: "#E8710A",
+      food: "#1E8E3E",
+      hotel: "#1A73E8",
+      toilets: "#00897B",
+      hospital: "#D93025",
+      ev: "#12B5CB",
+    };
+
+    const activeIds = new Set(pois.map((p) => p.id));
+    for (const [id, mk] of poiMarkersRef.current.entries()) {
+      if (!activeIds.has(id)) {
+        mk.remove();
+        poiMarkersRef.current.delete(id);
+      }
+    }
+
+    for (const p of pois) {
+      let mk = poiMarkersRef.current.get(p.id);
+      if (!mk) {
+        const el = document.createElement("button");
+        el.type = "button";
+        el.className =
+          "flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium text-white shadow-2 border border-white/80 cursor-pointer hover:scale-105 transition-transform max-w-[160px]";
+        el.style.backgroundColor = poiBg[p.category] ?? "#1A73E8";
+        const ic = document.createElement("span");
+        ic.className = "ms text-[14px]";
+        ic.textContent = p.icon;
+        const lbl = document.createElement("span");
+        lbl.className = "truncate";
+        lbl.textContent = p.name;
+        el.append(ic, lbl);
+        el.addEventListener("click", (e) => {
+          e.stopPropagation();
+          onSelectPoi?.(p);
+        });
+        mk = new maplibregl.Marker({ element: el }).setLngLat([p.lng, p.lat]).addTo(m);
+        poiMarkersRef.current.set(p.id, mk);
+      } else {
+        mk.setLngLat([p.lng, p.lat]);
+      }
+    }
+  }, [pois, onSelectPoi]);
+
+  // Pulsing SOS emergency marker on the map
+  useEffect(() => {
+    const m = mapRef.current;
+    if (!m) return;
+    sosMarkerRef.current?.remove();
+    sosMarkerRef.current = null;
+    if (!sosMarker) return;
+
+    const el = document.createElement("div");
+    el.className = "flex flex-col items-center pointer-events-none";
+    const pulse = document.createElement("div");
+    pulse.className =
+      "flex h-10 w-10 items-center justify-center rounded-full bg-[#D93025] text-white border-2 border-white shadow-3 animate-bounce";
+    const ic = document.createElement("span");
+    ic.className = "ms-filled text-[20px]";
+    ic.textContent = "sos";
+    pulse.append(ic);
+    const tag = document.createElement("div");
+    tag.className =
+      "mt-1 rounded-full bg-[#D93025] px-2.5 py-0.5 text-[11px] font-bold text-white shadow-2 whitespace-nowrap";
+    tag.textContent = sosMarker.label;
+    el.append(pulse, tag);
+    sosMarkerRef.current = new maplibregl.Marker({ element: el })
+      .setLngLat([sosMarker.lng, sosMarker.lat])
+      .addTo(m);
+  }, [sosMarker]);
+
+  // Smooth pan to requested target (SOS pin or selected Petrol Pump)
+  useEffect(() => {
+    const m = mapRef.current;
+    if (!m || !focusTarget) return;
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    m.easeTo({
+      center: [focusTarget.lng, focusTarget.lat],
+      zoom: Math.max(m.getZoom(), 15),
+      pitch: 32,
+      duration: reduced ? 0 : 400,
+    });
+  }, [focusTarget]);
+
+  // Fit bounds to compare alternate / similar-ETA routes side by side
+  useEffect(() => {
+    const m = mapRef.current;
+    if (!m || !routeFitTrigger) return;
+    const allPts: LngLat[] = [
+      ...route,
+      ...alternatives.flatMap((item) => (Array.isArray(item) ? item : item.coords)),
+    ];
+    if (allPts.length < 2) return;
+    const [minLng, minLat, maxLng, maxLat] = bbox(lineString(allPts));
+    m.fitBounds(
+      [
+        [minLng, minLat],
+        [maxLng, maxLat],
+      ],
+      { padding: { top: 140, bottom: 130, left: 48, right: 72 }, pitch: 0, duration: 500 },
+    );
+  }, [routeFitTrigger, route, alternatives]);
+
+  return (
+    <div className={cn("relative w-full h-full overflow-hidden bg-surface-variant", className)}>
+      <div ref={containerRef} className="w-full h-full" />
+
+      {/* Re-centre Pill when user pans into free camera mode (NAV_3D.md §1.3) */}
+      {mode === "live" && camera === "free" && onCameraChange && (
+        <button
+          type="button"
+          aria-label="Re-centre map"
+          onClick={() => onCameraChange("follow")}
+          className="absolute left-4 bottom-24 z-[20] inline-flex h-11 items-center gap-1.5 rounded-full bg-surface px-4 text-[13px] font-medium text-primary shadow-2 hover:bg-surface-variant cursor-pointer"
+        >
+          <Icon name="navigation" className="text-[18px]" />
+          <span>Re-centre</span>
+        </button>
+      )}
+    </div>
+  );
+}
