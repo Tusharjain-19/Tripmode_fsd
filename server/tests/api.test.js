@@ -137,7 +137,7 @@ describe("Trip Mode Backend API & Security", () => {
     expect(lateJoin.status).toBe(410);
   });
 
-  it("admin login rejects wrong password and allows valid admin announcements", async () => {
+  it("admin login enforces zero-PII overview, PII-guarded announcements, automated rules, and privacy purge", async () => {
     const bad = await request(app)
       .post("/api/auth/login")
       .send({ email: "admin@tripmode.app", password: "wrong" });
@@ -147,12 +147,51 @@ describe("Trip Mode Backend API & Security", () => {
       .post("/api/auth/login")
       .send({ email: "admin@tripmode.app", password: "admin123" });
     expect(good.status).toBe(200);
+    const adminToken = good.body.token;
+
+    // PII guard blocks raw coordinates / emails / phone numbers
+    const piiBlocked = await request(app)
+      .post("/api/admin/announcements")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ title: "Driver at 26.9124, 75.7873", body: "test@example.com", tone: "info" });
+    expect(piiBlocked.status).toBe(400);
 
     const notice = await request(app)
       .post("/api/admin/announcements")
-      .set("Authorization", `Bearer ${good.body.token}`)
-      .send({ title: "Highway Alert", body: "Drive safe", tone: "caution" });
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ title: "Highway Alert", body: "Drive safe", tone: "caution", ttlHours: 6 });
     expect(notice.status).toBe(201);
+    expect(notice.body.source).toBe("manual");
+
+    // Overview exposes only anonymized convoy refs and aggregate counts (no names/routes/coords)
+    const ovRes = await request(app)
+      .get("/api/admin/overview")
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(ovRes.status).toBe(200);
+    expect(ovRes.body.overview.privacy.coordinates_exposed).toBe(false);
+    expect(ovRes.body.overview.privacy.driver_names_exposed).toBe(false);
+    if (ovRes.body.overview.list.length > 0) {
+      const row = ovRes.body.overview.list[0];
+      expect(row.ref).toMatch(/^CNV-/);
+      expect(row.origin).toBeUndefined();
+      expect(row.destination).toBeUndefined();
+      expect(row.name).toBeUndefined();
+    }
+
+    // Automated notification rule trigger + privacy purge
+    const runRule = await request(app)
+      .post("/api/admin/rules/safety_advisory/run")
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(runRule.status).toBe(200);
+    expect(runRule.body.result.ok).toBe(true);
+    expect(runRule.body.announcements.some((a) => a.source === "auto")).toBe(true);
+
+    const purgeRes = await request(app)
+      .post("/api/admin/privacy/purge")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ olderThanHours: 0 });
+    expect(purgeRes.status).toBe(200);
+    expect(typeof purgeRes.body.purgedTrips).toBe("number");
   });
 
   it("trims OSRM route steps and detects toll roads", () => {

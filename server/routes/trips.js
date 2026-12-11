@@ -138,8 +138,23 @@ const patchStopSchema = z
   })
   .strict();
 
-export function createTripsRouter(io) {
+export function createTripsRouter(io, pushService = null) {
   const router = Router();
+
+  const notifyTripMembersPush = async (tripId, excludeUserId, payload, options = {}) => {
+    if (!pushService) return;
+    try {
+      const members = await store.listMembers(tripId);
+      const targets = members
+        .filter((m) => m.approved && m.user_id !== excludeUserId)
+        .map((m) => m.user_id);
+      if (targets.length > 0) {
+        await pushService.sendToUsers(targets, payload, options);
+      }
+    } catch {
+      // non-blocking background push
+    }
+  };
 
   /** Public invite preview (supports pre-start and mid-trip joins). */
   router.get("/invites/:code", async (req, res) => {
@@ -316,6 +331,15 @@ export function createTripsRouter(io) {
         tripId: req.trip.id,
         status: patch.status,
       });
+      if (patch.status === "live") {
+        void notifyTripMembersPush(req.trip.id, req.user.id, {
+          title: `Convoy started: ${req.trip.name}`,
+          body: `${req.trip.origin} to ${req.trip.destination}. Tap to join the live map.`,
+          category: "convoy",
+          tag: `trip-live-${req.trip.id}`,
+          url: "/trip",
+        });
+      }
     }
     return res.json(updated);
   });
@@ -377,6 +401,15 @@ export function createTripsRouter(io) {
 
     const updated = await store.upsertMember(trip.id, targetUserId, patch);
     io.to(`trip:${trip.id}`).emit("members:changed", { tripId: trip.id });
+    if (isHost && patch.approved === true && targetUserId !== req.user.id && pushService) {
+      void pushService.sendToUsers([targetUserId], {
+        title: `Approved for ${trip.name}`,
+        body: "The convoy host approved your request. Tap to open the lobby.",
+        category: "convoy",
+        tag: `trip-approved-${trip.id}`,
+        url: trip.status === "live" ? "/trip" : "/lobby",
+      });
+    }
     return res.json(updated);
   });
 
@@ -529,6 +562,36 @@ export function createTripsRouter(io) {
       body: cleanBody,
     });
     io.to(`trip:${req.trip.id}`).emit("message:new", msg);
+    if (kind === "sos") {
+      void notifyTripMembersPush(
+        req.trip.id,
+        req.user.id,
+        {
+          title: "Emergency SOS Alert",
+          body: "A convoy member triggered SOS. Tap immediately to view their status.",
+          category: "sos",
+          tag: `sos-${req.trip.id}`,
+          url: "/trip",
+        },
+        { allowOnline: true },
+      );
+    } else if (kind === "quick") {
+      void notifyTripMembersPush(req.trip.id, req.user.id, {
+        title: `Convoy Alert: ${cleanBody}`,
+        body: `${req.trip.name} — tap to open live map.`,
+        category: "alert",
+        tag: `quick-${req.trip.id}`,
+        url: "/trip",
+      });
+    } else {
+      void notifyTripMembersPush(req.trip.id, req.user.id, {
+        title: `New message in ${req.trip.name}`,
+        body: cleanBody.slice(0, 120),
+        category: "chat",
+        tag: `chat-${req.trip.id}`,
+        url: "/trip",
+      });
+    }
     return res.status(201).json(msg);
   });
 
@@ -555,6 +618,13 @@ export function createTripsRouter(io) {
       status: "confirmed",
     });
     io.to(`trip:${req.trip.id}`).emit("stops:changed", { tripId: req.trip.id });
+    void notifyTripMembersPush(req.trip.id, req.user.id, {
+      title: `Pitstop Added: ${stop.name}`,
+      body: stop.reason || "Confirmed stop on convoy route.",
+      category: "stop",
+      tag: `stop-${req.trip.id}`,
+      url: "/trip",
+    });
     return res.status(201).json(stop);
   });
 

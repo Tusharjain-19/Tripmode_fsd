@@ -7,9 +7,11 @@ import rateLimit from "express-rate-limit";
 import helmet from "helmet";
 import { Server as SocketIOServer } from "socket.io";
 import { config } from "./config.js";
+import { createPushService } from "./lib/push.js";
 import { createAdminRouter } from "./routes/admin.js";
 import { authRouter } from "./routes/auth.js";
 import { geoRouter } from "./routes/geo.js";
+import { createNotificationsRouter } from "./routes/notifications.js";
 import { createTripsRouter, flushPendingPositions } from "./routes/trips.js";
 import { registerSocketHandlers } from "./socket.js";
 import { closeStore, getStoreKind, initStore, store } from "./store.js";
@@ -56,9 +58,12 @@ export function createApp() {
     });
   });
 
+  const pushService = createPushService(io);
+
   app.use("/api/auth", authRouter);
   app.use("/api/geo", geoRouter);
-  app.use("/api", createTripsRouter(io));
+  app.use("/api", createNotificationsRouter(pushService));
+  app.use("/api", createTripsRouter(io, pushService));
   app.use("/api", createAdminRouter(io));
 
   registerSocketHandlers(io);

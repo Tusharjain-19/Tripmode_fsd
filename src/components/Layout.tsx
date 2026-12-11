@@ -3,7 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { lazyRetry } from "@/lib/lazy-retry";
 import { useNetworkStatus } from "@/lib/network";
 import { cn } from "@/lib/utils";
-import { AnnouncementBar } from "./AnnouncementBar";
+import { NotificationBell } from "./NotificationCenter";
 import { Icon, Logo } from "./UI";
 
 const QrScannerModal = lazyRetry(
@@ -47,8 +47,6 @@ export function Layout({
 
   return (
     <div className="min-h-screen bg-surface-dim text-on-surface transition-colors overflow-x-hidden">
-      <AnnouncementBar />
-
       {(!isOnline || reconnecting) && (
         <div
           role="status"
@@ -101,6 +99,7 @@ export function Layout({
                 <span className="hidden sm:inline">Scan QR</span>
               </button>
             )}
+            <NotificationBell />
             <button
               type="button"
               onClick={toggleTheme}

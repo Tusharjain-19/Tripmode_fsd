@@ -1,5 +1,5 @@
 import { QRCodeSVG } from "qrcode.react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ConvoyMap } from "@/components/ConvoyMap";
 import { Layout } from "@/components/Layout";
@@ -19,6 +19,7 @@ import {
   useRestoreTrip,
   useTripStatus,
 } from "@/lib/trip-sync";
+import { useNotificationStore } from "@/store/notificationStore";
 import { useTripStore } from "@/store/tripStore";
 
 export function LobbyPage() {
@@ -56,6 +57,23 @@ function LobbyInner({ session }: { session: Session }) {
   }, []);
   const isHost = trip?.hostId === uid;
   const mine = members.find((m) => m.userId === uid);
+  const wasApprovedRef = useRef<boolean | null>(null);
+
+  useEffect(() => {
+    if (!mine) return;
+    if (wasApprovedRef.current === false && mine.approved && !isHost && trip) {
+      useNotificationStore.getState().notify({
+        category: "convoy",
+        priority: "high",
+        title: `Approved for ${trip.name}`,
+        body: "The host approved your vehicle. You are in the convoy lobby.",
+        dedupId: `approved:${trip.id}`,
+        actionUrl: "/lobby",
+        speakText: `Approved to join ${trip.name}`,
+      });
+    }
+    wasApprovedRef.current = mine.approved;
+  }, [mine, isHost, trip]);
 
   useEffect(() => {
     if (trip && isHost && !mine) {
@@ -66,10 +84,19 @@ function LobbyInner({ session }: { session: Session }) {
   useEffect(() => {
     if (tripStatus === "live" && (mine?.approved || isHost)) {
       setActiveStatus("live");
-      soundFx.departChime();
+      useNotificationStore.getState().notify({
+        category: "convoy",
+        priority: "high",
+        title: trip ? `Convoy started: ${trip.name}` : "Convoy started",
+        body: "Head out together — live convoy map is active.",
+        ...(trip?.id ? { dedupId: `trip-live:${trip.id}` } : {}),
+        actionUrl: "/trip",
+        skipToast: true,
+        speakText: "Convoy started",
+      });
       navigate("/trip");
     }
-  }, [tripStatus, mine?.approved, isHost, navigate, setActiveStatus]);
+  }, [tripStatus, mine?.approved, isHost, navigate, setActiveStatus, trip]);
 
   if (!trip) {
     return (

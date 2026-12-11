@@ -11,6 +11,9 @@ const envSchema = z.object({
   ADMIN_PASSWORD: z.string().optional().default("admin123"),
   ADMIN_PASSWORD_HASH: z.string().optional().default(""),
   GEOCODER_USER_AGENT: z.string().default("TripMode/1.0 (contact@tripmode.app)"),
+  VAPID_PUBLIC_KEY: z.string().optional().default(""),
+  VAPID_PRIVATE_KEY: z.string().optional().default(""),
+  VAPID_SUBJECT: z.string().default("mailto:admin@tripmode.app"),
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -59,4 +62,7 @@ export const config = {
   adminPassword: env.ADMIN_PASSWORD,
   adminPasswordHash: env.ADMIN_PASSWORD_HASH,
   geocoderUserAgent: env.GEOCODER_USER_AGENT,
+  vapidPublicKey: env.VAPID_PUBLIC_KEY.trim(),
+  vapidPrivateKey: env.VAPID_PRIVATE_KEY.trim(),
+  vapidSubject: env.VAPID_SUBJECT.trim(),
 };

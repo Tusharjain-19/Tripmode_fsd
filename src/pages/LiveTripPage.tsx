@@ -15,6 +15,7 @@ import {
 } from "@/components/ConvoyMap";
 import { ConvoyRail, type RailVehicle } from "@/components/ConvoyRail";
 import { Layout } from "@/components/Layout";
+import { NotificationBell } from "@/components/NotificationCenter";
 import { PttButton } from "@/components/PttButton";
 import { IncomingAlertBanner, QuickAlertsRow } from "@/components/QuickAlerts";
 import { SosButton, SosOverlay, SosPinnedBanner } from "@/components/SosControls";
@@ -79,6 +80,7 @@ import {
   unlockVoice,
 } from "@/lib/voice";
 import { playVoiceClip, usePushToTalk, useVoiceBroadcast } from "@/lib/voice-ptt";
+import { useNotificationStore } from "@/store/notificationStore";
 import { useTripStore } from "@/store/tripStore";
 
 const QrScannerModal = lazyRetry(
@@ -285,7 +287,7 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
   const navEngineRef = useRef<NavigationEngine | null>(null);
   const lastRerouteAtRef = useRef(0);
   const initialGpsRouteRef = useRef(false);
-  const lastSpokenSepRef = useRef<Record<string, number>>({});
+  const knownStopsRef = useRef<Set<string> | null>(null);
   const startTimeRef = useRef(Date.now());
   const longestGapKmRef = useRef(0);
   const audioUnlockedRef = useRef(false);
@@ -550,11 +552,19 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
   const positions = usePositions(trip.id);
   const stops = useStops(trip.id);
   const tripStatus = useTripStatus(trip.id, (newHostId, hostName) => {
-    setToast(
+    const label =
       newHostId === uid
         ? "You are now the convoy host"
-        : `${hostName || "Next member"} is now the host`,
-    );
+        : `${hostName || "Next member"} is now the host`;
+    setToast(label);
+    useNotificationStore.getState().notify({
+      category: "convoy",
+      priority: "high",
+      title: "Host updated",
+      body: label,
+      actionUrl: "/trip",
+      skipToast: true,
+    });
   });
 
   // Compute alongKm, gap to leader, semantic ConvoyStatus, and 3D avatar props
@@ -617,14 +627,6 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
       else if (b.m.userId === leaderId) status = "Leading";
       else if (gapKm > thresholdKm) status = "Separated";
       else if (gapKm > thresholdKm * 0.5) status = "Drifting";
-
-      if (status === "Separated" && b.m.userId !== uid) {
-        const prevSpoken = lastSpokenSepRef.current[b.m.userId] ?? 0;
-        if (now - prevSpoken > 90_000) {
-          lastSpokenSepRef.current[b.m.userId] = now;
-          speak(`${b.m.displayName} has separated, ${gapKm.toFixed(1)} kilometers back`, "convoy");
-        }
-      }
 
       const avatarId = b.m.avatar?.id ?? DEFAULT_AVATAR.avatarId;
       const avatarColour = b.m.avatar?.colour ?? VEHICLE_HEX[b.m.color] ?? DEFAULT_AVATAR.colour;
@@ -722,6 +724,59 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
     return buildTrafficFeatures(activeCoords, activeSpans, probes, trafficMode, simulatedJam);
   }, [activeCoords, activeSpans, mapVehicles, jamLocations, trafficMode, simulatedJam]);
 
+  // Sync open-chat state + emit smart convoy separation & new-pitstop notifications
+  useEffect(() => {
+    const store = useNotificationStore.getState();
+    store.setChatOpen(tab === "chat" && snap !== "peek");
+    return () => store.setChatOpen(false);
+  }, [tab, snap]);
+
+  useEffect(() => {
+    const store = useNotificationStore.getState();
+    for (const v of railVehicles) {
+      if (!v.isMe && v.status === "Separated") {
+        const gapKm = (v.gapM / 1000).toFixed(1);
+        store.notify({
+          category: "convoy",
+          priority: "high",
+          title: `${v.name} fell behind convoy`,
+          body: `${gapKm} km behind the leader.`,
+          cooldownKey: `trip:sep:${v.userId}`,
+          cooldownMs: 180_000,
+          actionUrl: "/trip",
+          color: v.color,
+          speakText: `${v.name} has separated, ${gapKm} kilometers back`,
+        });
+      }
+    }
+  }, [railVehicles]);
+
+  useEffect(() => {
+    if (!knownStopsRef.current) {
+      knownStopsRef.current = new Set(stops.map((s) => s.id));
+      return;
+    }
+    const store = useNotificationStore.getState();
+    for (const stop of stops) {
+      if (!knownStopsRef.current.has(stop.id)) {
+        knownStopsRef.current.add(stop.id);
+        if (stop.status !== "dismissed") {
+          store.notify({
+            category: "stop",
+            priority: "normal",
+            title:
+              stop.status === "confirmed"
+                ? `Pitstop added: ${stop.name}`
+                : `Pitstop suggested: ${stop.name}`,
+            body: stop.reason || "Check the Stops tab on your convoy sheet.",
+            dedupId: `stop:${stop.id}`,
+            actionUrl: "/trip",
+          });
+        }
+      }
+    }
+  }, [stops]);
+
   // Clear unread badge whenever chat tab becomes visible
   useEffect(() => {
     if (tab === "chat" && snap !== "peek") {
@@ -734,11 +789,21 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
     if (msg.userId === uid) return;
     const sender = members.find((m) => m.userId === msg.userId);
     const senderName = sender?.displayName ?? "Convoy";
+    const notifier = useNotificationStore.getState();
 
     if (msg.kind === "sos") {
-      soundFx.alertChime();
-      navigator.vibrate?.([200, 100, 200]);
-      speak(`Emergency S O S from ${senderName}`, "sos");
+      notifier.notify({
+        category: "sos",
+        priority: "critical",
+        title: `Emergency SOS from ${senderName}`,
+        body: "Tap to view their location on the live convoy map.",
+        tag: `sos-${trip.id}`,
+        dedupId: `msg:${msg.id}`,
+        actionUrl: "/trip",
+        color: sender?.color ?? "v1",
+        speakText: `Emergency S O S from ${senderName}`,
+        skipToast: true,
+      });
       const packet = {
         senderName,
         body: msg.body,
@@ -747,8 +812,6 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
       setActiveSos(packet);
       setPinnedSos(packet);
     } else if (msg.kind === "quick") {
-      soundFx.alertChime();
-      navigator.vibrate?.([100, 50, 100]);
       if (msg.body === "Hazard" || msg.body === "Slow down") {
         const senderPos = positions[msg.userId];
         if (senderPos) {
@@ -759,9 +822,18 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
         }
       }
       const shouldSpeak = autoSpeakRef.current && !voiceMutedRef.current;
-      if (shouldSpeak) {
-        speak(`${senderName}: ${msg.body}`, "convoy");
-      }
+      notifier.notify({
+        category: "alert",
+        priority: "high",
+        title: senderName,
+        body: msg.body,
+        tag: `quick-${trip.id}`,
+        dedupId: `msg:${msg.id}`,
+        actionUrl: "/trip",
+        color: sender?.color ?? "v1",
+        speakText: shouldSpeak ? `${senderName}: ${msg.body}` : null,
+        skipToast: true,
+      });
       setIncomingBanner({
         sender: senderName,
         color: sender?.color ?? "v1",
@@ -769,14 +841,22 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
         autoSpoken: shouldSpeak,
       });
     } else if (msg.kind === "chat") {
-      soundFx.navChime();
       if (snap === "peek" || tab !== "chat") {
         setUnreadChat((c) => c + 1);
       }
       const shouldSpeak = autoSpeakRef.current && !voiceMutedRef.current;
-      if (shouldSpeak) {
-        speak(`${senderName} says: ${msg.body}`, "convoy");
-      }
+      notifier.notify({
+        category: "chat",
+        priority: "low",
+        title: senderName,
+        body: msg.body,
+        tag: `chat-${trip.id}`,
+        dedupId: `msg:${msg.id}`,
+        actionUrl: "/trip",
+        color: sender?.color ?? "v1",
+        speakText: shouldSpeak ? `${senderName} says: ${msg.body}` : null,
+        skipToast: true,
+      });
       setIncomingBanner({
         sender: senderName,
         color: sender?.color ?? "v1",
@@ -824,6 +904,7 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
         minutes: i === 0 ? 0 : i * 2,
       })),
     };
+    useNotificationStore.getState().clearTripNotifications();
     tripStore.finish(summary);
     setStoreSummary(summary);
     setActiveStatus("ended");
@@ -1319,6 +1400,7 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
           </div>
 
           <div className="relative flex items-center gap-1 shrink-0">
+            <NotificationBell variant="hud" />
             <button
               type="button"
               aria-label="Share convoy QR code"

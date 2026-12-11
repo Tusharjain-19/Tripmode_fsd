@@ -1,7 +1,9 @@
 import { Suspense, type ReactNode } from "react";
 import { createBrowserRouter, Outlet, type RouteObject } from "react-router-dom";
+import { NotificationDrawer, NotificationToasts } from "./components/NotificationCenter";
 import { LoadingScreen } from "./components/UI";
 import { lazyRetry } from "./lib/lazy-retry";
+import { useGlobalNotifications } from "./lib/notifications";
 import { HomePage } from "./pages/HomePage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 
@@ -29,17 +31,20 @@ const AdminPage = lazyRetry(
   () => import("./pages/AdminPage").then((m) => ({ default: m.AdminPage })),
   "admin",
 );
-const DevShowcasePage = lazyRetry(
-  () => import("./pages/DevShowcasePage").then((m) => ({ default: m.DevShowcasePage })),
-  "dev",
-);
 
 function Lazy({ children }: { children: ReactNode }) {
   return <Suspense fallback={<LoadingScreen message="Loading page..." />}>{children}</Suspense>;
 }
 
 function RootLayout() {
-  return <Outlet />;
+  useGlobalNotifications();
+  return (
+    <>
+      <NotificationToasts />
+      <NotificationDrawer />
+      <Outlet />
+    </>
+  );
 }
 
 /** Zero-hook error fallback so even split-HMR hook errors recover cleanly. */
@@ -124,14 +129,6 @@ export const routes: RouteObject[] = [
         element: (
           <Lazy>
             <AdminPage />
-          </Lazy>
-        ),
-      },
-      {
-        path: "dev",
-        element: (
-          <Lazy>
-            <DevShowcasePage />
           </Lazy>
         ),
       },

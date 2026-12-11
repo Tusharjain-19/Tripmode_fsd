@@ -3,7 +3,6 @@ import { INDIAN_PLACES } from "@/data/indianPlaces";
 import { cacheGetPersistent, cacheSetPersistent, MemoryTtlCache } from "./cache";
 import type { Point } from "./convoy";
 import { lineLength, pointAt, routeProgress } from "./convoy";
-import routesData from "@/data/routes.json";
 
 const searchCache = new MemoryTtlCache<Place[]>(80);
 const reverseCache = new MemoryTtlCache<Place>(60);
@@ -115,7 +114,7 @@ const build = (raw: RawRoute[]): RouteOption[] => {
 };
 
 /** Active route options. Mutated in place by setRoutes; subscribe via subscribeRoutes. */
-export const ROUTES: RouteOption[] = build(routesData as RawRoute[]);
+export const ROUTES: RouteOption[] = [];
 let version = 0;
 const listeners = new Set<() => void>();
 export const getRoutesVersion = () => version;
@@ -475,14 +474,6 @@ async function fetchRoutesUncached(from: LngLat, to: LngLat): Promise<RawRoute[]
   const coordStr = `${from[0]},${from[1]};${to[0]},${to[1]}`;
   const raced = await raceOsrmMirrors(coordStr);
   if (raced) return raced;
-
-  // Graceful fallback for Jaipur - Udaipur
-  const isJaipurUdaipur =
-    Math.hypot(from[0] - 75.7873, from[1] - 26.9124) < 1.0 &&
-    Math.hypot(to[0] - 73.7125, to[1] - 24.5854) < 1.0;
-  if (isJaipurUdaipur && (routesData as RawRoute[]).length) {
-    return routesData as RawRoute[];
-  }
 
   // Linear corridor fallback with road waypoints so creation never hangs
   const distM = Math.round(Math.hypot((to[0] - from[0]) * 100000, (to[1] - from[1]) * 110540));

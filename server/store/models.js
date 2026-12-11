@@ -5,7 +5,7 @@ const tripSchema = new mongoose.Schema(
   {
     _id: { type: String, default: () => crypto.randomUUID() },
     host_id: { type: String, required: true, index: true },
-    invite_code: { type: String, required: true, unique: true, index: true },
+    invite_code: { type: String, required: true, unique: true },
     invite_revoked: { type: Boolean, default: false },
     name: { type: String, required: true },
     origin: { type: String, required: true },
@@ -109,6 +109,22 @@ const announcementSchema = new mongoose.Schema(
     body: { type: String, required: true },
     tone: { type: String, enum: ["info", "caution", "alert"], default: "info" },
     active: { type: Boolean, default: true },
+    source: { type: String, enum: ["manual", "auto"], default: "manual" },
+    rule_id: { type: String, default: null },
+    expires_at: { type: Date, default: null },
+  },
+  { timestamps: { createdAt: "created_at", updatedAt: false } },
+);
+
+const pushSubscriptionSchema = new mongoose.Schema(
+  {
+    _id: { type: String, default: () => crypto.randomUUID() },
+    user_id: { type: String, required: true, index: true },
+    endpoint: { type: String, required: true, unique: true },
+    keys: {
+      p256dh: { type: String, required: true },
+      auth: { type: String, required: true },
+    },
   },
   { timestamps: { createdAt: "created_at", updatedAt: false } },
 );
@@ -122,3 +138,5 @@ export const MessageModel =
 export const StopModel = mongoose.models.TripStop || mongoose.model("TripStop", stopSchema);
 export const AnnouncementModel =
   mongoose.models.Announcement || mongoose.model("Announcement", announcementSchema);
+export const PushSubscriptionModel =
+  mongoose.models.PushSubscription || mongoose.model("PushSubscription", pushSubscriptionSchema);

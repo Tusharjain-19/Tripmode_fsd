@@ -265,16 +265,6 @@ export function HomePage() {
             </div>
           )}
         </Card>
-        {/* Privacy reassurance + utility footer */}
-        <footer className="flex flex-wrap items-center justify-between gap-2 px-1 pt-1 text-[12px] text-on-surface-muted">
-          <span className="inline-flex items-center gap-1.5">
-            <Icon name="verified_user" className="text-[15px] text-formation" />
-            <span>GPS is active only during live trips and purged when ended.</span>
-          </span>
-          <Link to="/admin" className="hover:text-primary transition-colors">
-            Admin
-          </Link>
-        </footer>
       </div>
     </Layout>
   );

@@ -25,5 +25,6 @@ npm-debug.log*
 
 # Scratch files & temporary artifacts
 *.local
+*.local.json
 temp-*
 *.tmp

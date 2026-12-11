@@ -124,6 +124,12 @@ export async function signInAdmin(email: string, password: string): Promise<void
 }
 
 export async function signOut(): Promise<void> {
+  if (getAuthToken()) {
+    await apiFetch("/api/notifications/unsubscribe", {
+      method: "DELETE",
+      body: "{}",
+    }).catch(() => undefined);
+  }
   setAuthToken(null);
   currentSession = null;
   reconnectSocket();

@@ -3,7 +3,6 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { BottomSheet, type SheetSnap } from "@/components/BottomSheet";
 import { ConvoyMap, type CameraMode } from "@/components/ConvoyMap";
 import { Button, Icon, Input, RequireAuth, Segmented } from "@/components/UI";
-import routesData from "@/data/routes.json";
 import type { Session } from "@/lib/auth";
 import { DEFAULT_AVATAR, getAvatar, getColourName, type AvatarId } from "@/lib/avatars";
 import {
@@ -73,7 +72,7 @@ function CreateInner({ session }: { session: Session }) {
   const [hits, setHits] = useState<Place[]>([]);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
 
-  const [rawRoutes, setRawRoutes] = useState<RawRoute[]>(routesData as RawRoute[]);
+  const [rawRoutes, setRawRoutes] = useState<RawRoute[]>([]);
   const [routedKey, setRoutedKey] = useState("");
   const [routeIndex, setRouteIndex] = useState(0);
   const [loadingRoutes, setLoadingRoutes] = useState(false);
@@ -579,6 +578,10 @@ function CreateInner({ session }: { session: Session }) {
                   <div className="space-y-2">
                     <div className="h-16 rounded-[12px] bg-surface-variant animate-pulse" />
                     <div className="h-16 rounded-[12px] bg-surface-variant animate-pulse" />
+                  </div>
+                ) : rawRoutes.length === 0 || routes.length === 0 ? (
+                  <div className="rounded-[12px] border border-dashed border-outline p-4 text-center text-[12px] text-on-surface-muted">
+                    Select start and arrival locations above to preview live routes.
                   </div>
                 ) : (
                   routes.map((r, idx) => (

@@ -4,6 +4,7 @@ import {
   MemberModel,
   MessageModel,
   PositionModel,
+  PushSubscriptionModel,
   StopModel,
   TripModel,
 } from "./models.js";
@@ -33,7 +34,9 @@ export function createMongoStore() {
     },
 
     async updateTrip(id, patch) {
-      return cleanDoc(await TripModel.findByIdAndUpdate(id, { $set: patch }, { new: true }));
+      return cleanDoc(
+        await TripModel.findByIdAndUpdate(id, { $set: patch }, { returnDocument: "after" }),
+      );
     },
 
     async deleteTripData(tripId) {
@@ -59,7 +62,7 @@ export function createMongoStore() {
       const doc = await MemberModel.findOneAndUpdate(
         { trip_id: tripId, user_id: userId },
         { $set: { ...data, trip_id: tripId, user_id: userId } },
-        { upsert: true, new: true },
+        { upsert: true, returnDocument: "after" },
       );
       return cleanDoc(doc);
     },
@@ -90,11 +93,11 @@ export function createMongoStore() {
             ...pos,
             trip_id: tripId,
             user_id: userId,
-            updated_at: now.toISOString(),
+            updated_at: now,
             expires_at: expiresAt,
           },
         },
-        { upsert: true, new: true },
+        { upsert: true, returnDocument: "after" },
       );
       return cleanDoc(doc);
     },
@@ -105,9 +108,9 @@ export function createMongoStore() {
 
     async listMessages(tripId, limit = 200) {
       const rows = await MessageModel.find({ trip_id: tripId })
-        .sort({ created_at: 1 })
+        .sort({ created_at: -1 })
         .limit(limit);
-      return rows.map(cleanDoc);
+      return rows.reverse().map(cleanDoc);
     },
 
     async addMessage(data) {
@@ -128,13 +131,29 @@ export function createMongoStore() {
     },
 
     async updateStop(stopId, patch) {
-      return cleanDoc(await StopModel.findByIdAndUpdate(stopId, { $set: patch }, { new: true }));
+      return cleanDoc(
+        await StopModel.findByIdAndUpdate(stopId, { $set: patch }, { returnDocument: "after" }),
+      );
     },
 
     async listAnnouncements(onlyActive = true) {
-      const filter = onlyActive ? { active: true } : {};
-      const rows = await AnnouncementModel.find(filter).sort({ created_at: -1 }).limit(20);
+      const now = new Date();
+      const filter = onlyActive
+        ? {
+            active: true,
+            $or: [{ expires_at: null }, { expires_at: { $gt: now } }],
+          }
+        : {};
+      const rows = await AnnouncementModel.find(filter).sort({ created_at: -1 }).limit(30);
       return rows.map(cleanDoc);
+    },
+
+    async expireAnnouncements(nowMs = Date.now()) {
+      const res = await AnnouncementModel.updateMany(
+        { active: true, expires_at: { $ne: null, $lte: new Date(nowMs) } },
+        { $set: { active: false } },
+      );
+      return res.modifiedCount || 0;
     },
 
     async createAnnouncement(data) {
@@ -144,7 +163,7 @@ export function createMongoStore() {
 
     async updateAnnouncement(id, patch) {
       return cleanDoc(
-        await AnnouncementModel.findByIdAndUpdate(id, { $set: patch }, { new: true }),
+        await AnnouncementModel.findByIdAndUpdate(id, { $set: patch }, { returnDocument: "after" }),
       );
     },
 
@@ -152,14 +171,58 @@ export function createMongoStore() {
       await AnnouncementModel.findByIdAndDelete(id);
     },
 
+    async pruneExpiredTrips(maxAgeMs = 24 * 60 * 60 * 1000, now = Date.now()) {
+      const cutoff = new Date(now - maxAgeMs);
+      const expired = await TripModel.find({
+        status: "ended",
+        $or: [
+          { ended_at: { $ne: null, $lte: cutoff } },
+          { ended_at: null, createdAt: { $lte: cutoff } },
+        ],
+      }).select("_id");
+      for (const t of expired) {
+        await this.deleteTripData(String(t._id));
+      }
+      return expired.length;
+    },
+
+    async purgePrivacyData(olderThanHours = 24, now = Date.now()) {
+      const ended = await TripModel.find({ status: "ended" }).select("_id ended_at createdAt");
+      const endedIds = ended.map((t) => String(t._id));
+      let purgedPositions = 0;
+      if (endedIds.length > 0) {
+        const posRes = await PositionModel.deleteMany({ trip_id: { $in: endedIds } });
+        purgedPositions = posRes.deletedCount || 0;
+      }
+
+      const maxAgeMs = Math.max(0, olderThanHours) * 60 * 60 * 1000;
+      let purgedTrips = 0;
+      for (const t of ended) {
+        const endedMs = new Date(t.ended_at || t.createdAt || now).getTime();
+        if (olderThanHours === 0 || now - endedMs >= maxAgeMs) {
+          await this.deleteTripData(String(t._id));
+          purgedTrips++;
+        }
+      }
+      return { purgedTrips, purgedPositions };
+    },
+
     async getAdminOverview() {
-      const [trips, members, messages] = await Promise.all([
-        TripModel.find().sort({ createdAt: -1 }),
-        MemberModel.find(),
+      const [trips, members, messages, activeGpsRecords, endedTrips] = await Promise.all([
+        TripModel.find().select("_id status createdAt").sort({ createdAt: -1 }),
+        MemberModel.find().select("trip_id"),
         MessageModel.countDocuments(),
+        PositionModel.countDocuments(),
+        TripModel.find({ status: "ended" }).select("_id"),
       ]);
       const allTrips = trips.map(cleanDoc);
       const allMembers = members.map(cleanDoc);
+
+      const endedIds = endedTrips.map((t) => String(t._id));
+      const endedTripsStaleGps =
+        endedIds.length > 0
+          ? await PositionModel.countDocuments({ trip_id: { $in: endedIds } })
+          : 0;
 
       const memberCountByTrip = new Map();
       for (const m of allMembers) {
@@ -172,18 +235,53 @@ export function createMongoStore() {
         live_trips: allTrips.filter((t) => t.status === "live").length,
         members: allMembers.length,
         messages,
+        active_gps_records: activeGpsRecords,
+        ended_trips_stale_gps: endedTripsStaleGps,
         trips_7d: allTrips.length,
         daily: [{ day: today, trips: allTrips.length, messages }],
+        privacy: {
+          coordinates_exposed: false,
+          driver_names_exposed: false,
+          chat_content_exposed: false,
+          routes_exposed: false,
+        },
+        // Anonymized aggregate rows only — never expose driver names, routes, or GPS coords.
         list: allTrips.slice(0, 15).map((t) => ({
-          id: t.id,
-          name: t.name,
-          origin: t.origin,
-          destination: t.destination,
+          ref: `CNV-${String(t.id).slice(0, 4).toUpperCase()}`,
           status: t.status || "lobby",
           created_at: t.createdAt || new Date().toISOString(),
           members: memberCountByTrip.get(t.id) || 0,
         })),
       };
+    },
+
+    async upsertPushSubscription({ user_id, endpoint, keys }) {
+      const doc = await PushSubscriptionModel.findOneAndUpdate(
+        { endpoint },
+        {
+          $set: {
+            user_id,
+            endpoint,
+            keys: { p256dh: keys.p256dh, auth: keys.auth },
+          },
+        },
+        { upsert: true, returnDocument: "after" },
+      );
+      return cleanDoc(doc);
+    },
+
+    async removePushSubscription({ user_id, endpoint }) {
+      if (endpoint) {
+        await PushSubscriptionModel.deleteOne({ user_id, endpoint });
+      } else {
+        await PushSubscriptionModel.deleteMany({ user_id });
+      }
+    },
+
+    async listPushSubscriptionsByUserIds(userIds) {
+      if (!userIds || userIds.length === 0) return [];
+      const rows = await PushSubscriptionModel.find({ user_id: { $in: userIds } });
+      return rows.map(cleanDoc);
     },
   };
 }

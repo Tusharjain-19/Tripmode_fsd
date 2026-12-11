@@ -1,0 +1,24 @@
+{
+  "name": "Trip Mode — Convoy Navigation",
+  "short_name": "Trip Mode",
+  "description": "Drive together, stay together. Real-time collaborative convoy map, pitstop coordination, and hands-free alerts.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f1f3f4",
+  "theme_color": "#1A73E8",
+  "icons": [
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

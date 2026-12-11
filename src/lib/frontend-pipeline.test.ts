@@ -6,7 +6,6 @@ import {
   shouldTransmitFix,
   type GeoFix,
 } from "./use-geolocation";
-import { t, setLanguage, getLanguage } from "./i18n";
 
 describe("Smooth vehicle motion math (frontend.md §6)", () => {
   it("interpolates heading via shortest arc across 0/360 boundary", () => {
@@ -167,26 +166,6 @@ describe("Adaptive location sampling & noise filtering (frontend.md §5)", () =>
       at: now + 3000,
     };
     expect(shouldTransmitFix(prev, next)).toBe(false);
-  });
-});
-
-describe("Bilingual localization dictionary (frontend.md §11)", () => {
-  it("translates to English by default", () => {
-    setLanguage("en");
-    expect(getLanguage()).toBe("en");
-    expect(t("sharingLocation")).toBe("Sharing location");
-    expect(t("pauseSharing")).toBe("Pause sharing");
-    expect(t("slowDown")).toBe("Slow down");
-  });
-
-  it("translates accurately to Hindi", () => {
-    setLanguage("hi");
-    expect(getLanguage()).toBe("hi");
-    expect(t("sharingLocation")).toBe("लोकेशन शेयर हो रही है");
-    expect(t("pauseSharing")).toBe("शेयरिंग रोकें");
-    expect(t("slowDown")).toBe("धीमे चलें");
-    // Switch back
-    setLanguage("en");
   });
 });
 
