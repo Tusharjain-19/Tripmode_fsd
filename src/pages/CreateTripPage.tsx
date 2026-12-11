@@ -1,7 +1,7 @@
 import { Suspense, useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { BottomSheet, type SheetSnap } from "@/components/BottomSheet";
-import { ConvoyMap, type CameraMode } from "@/components/ConvoyMap";
+import { ConvoyMap, type CameraMode, type PreviewPin } from "@/components/ConvoyMap";
 import { Button, Icon, Input, RequireAuth, Segmented } from "@/components/UI";
 import type { Session } from "@/lib/auth";
 import { DEFAULT_AVATAR, getAvatar, getColourName, type AvatarId } from "@/lib/avatars";
@@ -69,6 +69,8 @@ function CreateInner({ session }: { session: Session }) {
   });
 
   const [activeStopId, setActiveStopId] = useState<string | null>(null);
+  const [pickStopId, setPickStopId] = useState<string | null>(null);
+  const [gpsLoading, setGpsLoading] = useState(false);
   const [hits, setHits] = useState<Place[]>([]);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
 
@@ -156,6 +158,7 @@ function CreateInner({ session }: { session: Session }) {
         setRawRoutes(found);
         setRoutedKey(waypointKey);
         setRouteIndex(0);
+        setPreviewCamera("overview");
       })
       .catch(() => {
         if (alive) setError("Could not load routes. Check your connection and retry.");
@@ -169,11 +172,13 @@ function CreateInner({ session }: { session: Session }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [waypointKey]);
 
-  const useMyLocation = () => {
+  const fillMyLocation = (targetStopId?: string) => {
     if (!navigator.geolocation) {
       setError("Geolocation is not supported by your browser.");
       return;
     }
+    setGpsLoading(true);
+    setError(null);
     navigator.geolocation.getCurrentPosition(
       async (pos) => {
         const lngLat: LngLat = [pos.coords.longitude, pos.coords.latitude];
@@ -185,15 +190,62 @@ function CreateInner({ session }: { session: Session }) {
         const cleanName = place.name || "Current location";
         setStops((prev) =>
           prev.map((s, idx) =>
-            idx === 0 ? { ...s, place: { ...place, name: cleanName }, query: cleanName } : s,
+            (targetStopId ? s.id === targetStopId : idx === 0)
+              ? { ...s, place: { ...place, name: cleanName }, query: cleanName }
+              : s,
           ),
         );
         setActiveStopId(null);
+        setGpsLoading(false);
       },
       () => {
+        setGpsLoading(false);
         setError("Could not read your GPS location. Allow location access or search manually.");
       },
       { enableHighAccuracy: true, timeout: 8000 },
+    );
+  };
+
+  const getStopRoleLabel = (id: string) => {
+    const idx = stops.findIndex((s) => s.id === id);
+    if (idx === 0) return "Start";
+    if (idx === stops.length - 1) return "Arrival";
+    return `Stop ${idx}`;
+  };
+
+  const startMapPick = (stopId: string) => {
+    setPickStopId(stopId);
+    setActiveStopId(null);
+    setPreviewCamera("free");
+    if (typeof window !== "undefined" && window.innerWidth < 1024) {
+      setSnap("peek");
+    }
+  };
+
+  const handleMapPick = async (lngLat: LngLat) => {
+    const targetId = pickStopId;
+    if (!targetId) return;
+    setPickStopId(null);
+    if (typeof window !== "undefined" && window.innerWidth < 1024) {
+      setSnap("half");
+    }
+
+    const fallbackName = `${lngLat[1].toFixed(4)}, ${lngLat[0].toFixed(4)}`;
+    const placeholder: Place = {
+      name: "Pinned spot",
+      detail: fallbackName,
+      lngLat,
+    };
+    setStops((prev) =>
+      prev.map((s) => (s.id === targetId ? { ...s, place: placeholder, query: "Pinned spot" } : s)),
+    );
+
+    const resolved = await reversePlace(lngLat).catch(() => placeholder);
+    const label = resolved.name || fallbackName;
+    setStops((prev) =>
+      prev.map((s) =>
+        s.id === targetId ? { ...s, place: { ...resolved, name: label, lngLat }, query: label } : s,
+      ),
     );
   };
 
@@ -299,6 +351,28 @@ function CreateInner({ session }: { session: Session }) {
       lat: s.place!.lngLat[1],
     }));
 
+  const previewPins: PreviewPin[] = stops
+    .map((s, idx) =>
+      s.place
+        ? {
+            id: s.id,
+            role: (idx === 0
+              ? "start"
+              : idx === stops.length - 1
+                ? "end"
+                : "stop") as PreviewPin["role"],
+            label: s.place.name,
+            lng: s.place.lngLat[0],
+            lat: s.place.lngLat[1],
+          }
+        : null,
+    )
+    .filter((p): p is PreviewPin => p !== null);
+
+  const defaultPickTarget =
+    stops.find((s) => s.place === null)?.id ?? destStop?.id ?? stops[0]?.id ?? "";
+  const quickSuggestions = PLACES.filter((p) => p.name !== originStop?.place?.name).slice(0, 4);
+
   return (
     <div className="relative h-[100dvh] w-screen overflow-hidden bg-surface-dim">
       {/* Full-viewport Map Canvas */}
@@ -308,6 +382,9 @@ function CreateInner({ session }: { session: Session }) {
           route={activeRoute?.coords ?? []}
           alternatives={altRoutes}
           waypoints={mapWaypoints}
+          previewPins={previewPins}
+          pickMode={Boolean(pickStopId)}
+          onMapPick={(lngLat) => void handleMapPick(lngLat)}
           onSelectAlternative={(altIdx) => {
             const origIdx = routes.findIndex((r) => r.coords === altRoutes[altIdx]);
             if (origIdx >= 0) setRouteIndex(origIdx);
@@ -316,6 +393,31 @@ function CreateInner({ session }: { session: Session }) {
           onCameraChange={setPreviewCamera}
         />
       </div>
+
+      {/* Floating Map Pick Mode Prompt */}
+      {pickStopId && (
+        <div className="fixed top-4 inset-x-4 lg:left-[424px] lg:right-20 z-[25] flex justify-center pointer-events-none">
+          <div className="pointer-events-auto inline-flex items-center gap-2.5 rounded-full bg-surface/95 backdrop-blur-md border border-primary/40 pl-3.5 pr-2 py-1.5 shadow-3">
+            <span className="h-2.5 w-2.5 rounded-full bg-primary animate-pulse shrink-0" />
+            <span className="text-[13px] font-medium text-on-surface">
+              Tap map to set{" "}
+              <span className="font-semibold text-primary">{getStopRoleLabel(pickStopId)}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setPickStopId(null);
+                if (typeof window !== "undefined" && window.innerWidth < 1024) {
+                  setSnap("half");
+                }
+              }}
+              className="h-8 rounded-full bg-surface-variant px-3 text-[12px] font-medium text-on-surface hover:bg-outline/30 cursor-pointer"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Re-centre preview route pill if panned/zoomed */}
       {previewCamera === "free" && (
@@ -412,50 +514,74 @@ function CreateInner({ session }: { session: Session }) {
           )}
 
           {step === 0 && (
-            <div className="space-y-3">
-              {/* Top Sequence Controls: Use GPS, Swap Start/Arrival, Add Stop */}
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={useMyLocation}
-                  className="inline-flex items-center gap-1 text-[12px] font-medium text-primary hover:underline cursor-pointer"
-                >
-                  <Icon name="my_location" className="text-[15px]" />
-                  Use my location
-                </button>
+            <div className="space-y-3.5">
+              {/* Quick Actions Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={gpsLoading}
+                    onClick={() => fillMyLocation()}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-full border border-outline bg-surface px-2.5 text-[12px] font-medium text-primary hover:bg-surface-variant disabled:opacity-60 cursor-pointer"
+                  >
+                    <Icon
+                      name={gpsLoading ? "progress_activity" : "my_location"}
+                      className={cn("text-[15px]", gpsLoading && "animate-spin")}
+                    />
+                    <span>{gpsLoading ? "Locating..." : "My location"}</span>
+                  </button>
 
-                <div className="flex items-center gap-2">
+                  {defaultPickTarget && (
+                    <button
+                      type="button"
+                      onClick={() => startMapPick(defaultPickTarget)}
+                      className={cn(
+                        "inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-[12px] font-medium transition-colors cursor-pointer",
+                        pickStopId
+                          ? "border-primary bg-primary text-on-primary"
+                          : "border-outline bg-surface text-on-surface hover:bg-surface-variant",
+                      )}
+                    >
+                      <Icon name="add_location_alt" className="text-[15px]" />
+                      <span>Select on map</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     onClick={swapEndpoints}
                     aria-label="Swap start and arrival"
-                    className="inline-flex items-center gap-1 rounded-full border border-outline px-2.5 py-1 text-[12px] font-medium hover:bg-surface-variant cursor-pointer"
+                    className="inline-flex h-8 items-center gap-1 rounded-full border border-outline bg-surface px-2.5 text-[12px] font-medium hover:bg-surface-variant cursor-pointer"
                   >
-                    <Icon name="swap_vert" className="text-[16px]" />
-                    Swap
+                    <Icon name="swap_vert" className="text-[15px]" />
+                    <span>Swap</span>
                   </button>
                   <button
                     type="button"
                     onClick={addStop}
-                    className="inline-flex items-center gap-1 rounded-full bg-primary-container text-primary px-2.5 py-1 text-[12px] font-medium hover:opacity-90 cursor-pointer"
+                    className="inline-flex h-8 items-center gap-1 rounded-full bg-primary-container text-primary px-2.5 text-[12px] font-medium hover:opacity-90 cursor-pointer"
                   >
-                    <Icon name="add" className="text-[16px]" />
-                    Add stop
+                    <Icon name="add" className="text-[15px]" />
+                    <span>Add stop</span>
                   </button>
                 </div>
               </div>
 
-              {/* Draggable + Up/Down Ordered Sequence of Stops */}
-              <div className="space-y-2">
+              {/* Google Maps-style Vertical Timeline Route Card */}
+              <div className="rounded-[16px] border border-outline/80 bg-surface-dim/40 p-2.5 space-y-2">
                 {stops.map((s, idx) => {
                   const isStart = idx === 0;
                   const isEnd = idx === stops.length - 1;
                   const roleLabel = isStart ? "Start" : isEnd ? "Arrival" : `Stop ${idx}`;
+                  const isFocused = activeStopId === s.id;
+                  const isPickingThis = pickStopId === s.id;
 
                   return (
                     <div
                       key={s.id}
-                      draggable
+                      draggable={stops.length > 2}
                       onDragStart={() => setDragIdx(idx)}
                       onDragOver={(e) => e.preventDefault()}
                       onDrop={() => {
@@ -464,38 +590,142 @@ function CreateInner({ session }: { session: Session }) {
                       }}
                       onDragEnd={() => setDragIdx(null)}
                       className={cn(
-                        "relative flex items-center gap-1.5 rounded-[12px] border border-outline bg-surface p-1.5 transition-opacity",
+                        "relative flex items-center gap-2 transition-opacity",
                         dragIdx === idx && "opacity-50",
                       )}
                     >
-                      {/* Drag Handle */}
-                      <span
-                        title="Drag to reorder"
-                        className="flex h-10 w-6 items-center justify-center text-on-surface-muted cursor-grab shrink-0"
-                      >
-                        <Icon name="drag_indicator" className="text-[18px]" />
-                      </span>
+                      {/* Timeline Node & Connector Line */}
+                      <div className="relative flex flex-col items-center justify-center w-6 self-stretch shrink-0">
+                        {!isStart && (
+                          <span className="absolute top-0 bottom-1/2 w-px border-l-2 border-dotted border-outline" />
+                        )}
+                        {!isEnd && (
+                          <span className="absolute top-1/2 bottom-0 w-px border-l-2 border-dotted border-outline" />
+                        )}
+                        {isStart ? (
+                          <span className="relative z-10 h-3.5 w-3.5 rounded-full bg-[#1E8E3E] ring-4 ring-[#1E8E3E]/20 border-2 border-surface" />
+                        ) : isEnd ? (
+                          <Icon
+                            name="location_on"
+                            className="relative z-10 text-[20px] text-[#D93025] bg-surface-dim rounded-full"
+                          />
+                        ) : (
+                          <span className="relative z-10 h-5 w-5 rounded-full bg-primary text-on-primary text-[10px] font-bold flex items-center justify-center">
+                            {idx}
+                          </span>
+                        )}
+                      </div>
 
-                      {/* Input with Autocomplete Dropdown */}
+                      {/* Clean Single-Border Field with Inline Clear + Pick on Map */}
                       <div className="relative flex-1 min-w-0">
-                        <Input
-                          label={roleLabel}
-                          value={s.query}
-                          onFocus={() => setActiveStopId(s.id)}
-                          onBlur={() => setTimeout(() => setActiveStopId(null), 180)}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setStops((prev) =>
-                              prev.map((item) =>
-                                item.id === s.id ? { ...item, query: val, place: null } : item,
-                              ),
-                            );
-                            setActiveStopId(s.id);
-                          }}
-                        />
+                        <div
+                          className={cn(
+                            "flex h-11 items-center gap-1.5 rounded-[12px] border bg-surface px-3 transition-colors",
+                            isPickingThis
+                              ? "border-primary ring-2 ring-primary/25"
+                              : isFocused
+                                ? "border-primary"
+                                : "border-outline/80 hover:border-on-surface-muted/60",
+                          )}
+                        >
+                          <span className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-muted shrink-0 w-12">
+                            {roleLabel}
+                          </span>
+                          <input
+                            type="text"
+                            value={s.query}
+                            placeholder={
+                              isStart
+                                ? "Choose starting point"
+                                : isEnd
+                                  ? "Where to? (Search or tap pin)"
+                                  : `Stop ${idx} city or landmark`
+                            }
+                            onFocus={() => {
+                              setActiveStopId(s.id);
+                              setPickStopId(null);
+                            }}
+                            onBlur={() => setTimeout(() => setActiveStopId(null), 180)}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setStops((prev) =>
+                                prev.map((item) =>
+                                  item.id === s.id ? { ...item, query: val, place: null } : item,
+                                ),
+                              );
+                              setActiveStopId(s.id);
+                            }}
+                            className="min-w-0 flex-1 bg-transparent text-[14px] font-medium text-on-surface placeholder:text-on-surface-muted/60 focus:outline-none"
+                          />
+                          {s.query && (
+                            <button
+                              type="button"
+                              aria-label={`Clear ${roleLabel}`}
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() => {
+                                setStops((prev) =>
+                                  prev.map((item) =>
+                                    item.id === s.id ? { ...item, query: "", place: null } : item,
+                                  ),
+                                );
+                                setActiveStopId(s.id);
+                              }}
+                              className="h-7 w-7 flex items-center justify-center rounded-full text-on-surface-muted hover:bg-surface-variant cursor-pointer shrink-0"
+                            >
+                              <Icon name="close" className="text-[15px]" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            title={`Pick ${roleLabel} on map`}
+                            aria-label={`Pick ${roleLabel} on map`}
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => startMapPick(s.id)}
+                            className={cn(
+                              "h-8 w-8 flex items-center justify-center rounded-full transition-colors cursor-pointer shrink-0",
+                              isPickingThis
+                                ? "bg-primary text-on-primary"
+                                : "text-primary hover:bg-primary-container/60",
+                            )}
+                          >
+                            <Icon name="add_location_alt" className="text-[18px]" />
+                          </button>
+                        </div>
 
-                        {activeStopId === s.id && hits.length > 0 && (
-                          <ul className="absolute z-30 mt-1 w-full rounded-[12px] bg-surface shadow-3 border border-outline max-h-44 overflow-auto divide-y divide-outline">
+                        {isFocused && (
+                          <ul className="absolute z-30 mt-1.5 w-full rounded-[14px] bg-surface shadow-3 border border-outline max-h-52 overflow-auto divide-y divide-outline/60">
+                            <li>
+                              <button
+                                type="button"
+                                onMouseDown={() => startMapPick(s.id)}
+                                className="w-full px-3 py-2.5 text-left hover:bg-primary-container/35 flex items-center gap-2.5 text-primary cursor-pointer"
+                              >
+                                <Icon name="add_location_alt" className="text-[18px] shrink-0" />
+                                <div className="min-w-0">
+                                  <div className="text-[13px] font-semibold">Select on map</div>
+                                  <div className="text-[11px] text-on-surface-muted">
+                                    Tap any road or landmark directly on the map
+                                  </div>
+                                </div>
+                              </button>
+                            </li>
+                            {isStart && (
+                              <li>
+                                <button
+                                  type="button"
+                                  onMouseDown={() => fillMyLocation(s.id)}
+                                  className="w-full px-3 py-2 text-left hover:bg-surface-variant flex items-center gap-2.5 cursor-pointer"
+                                >
+                                  <Icon
+                                    name="my_location"
+                                    className="text-[18px] text-primary shrink-0"
+                                  />
+                                  <div className="text-[13px] font-medium">
+                                    Use current GPS location
+                                  </div>
+                                </button>
+                              </li>
+                            )}
                             {hits.map((p) => (
                               <li key={`${p.name}-${p.lngLat[0]}`}>
                                 <button
@@ -510,11 +740,14 @@ function CreateInner({ session }: { session: Session }) {
                                     );
                                     setActiveStopId(null);
                                   }}
-                                  className="w-full px-3 py-2 text-left hover:bg-surface-variant flex items-center gap-2 cursor-pointer"
+                                  className="w-full px-3 py-2 text-left hover:bg-surface-variant flex items-center gap-2.5 cursor-pointer"
                                 >
                                   <Icon
                                     name="place"
-                                    className={isEnd ? "text-separated" : "text-on-surface-muted"}
+                                    className={cn(
+                                      "text-[18px] shrink-0",
+                                      isEnd ? "text-[#D93025]" : "text-on-surface-muted",
+                                    )}
                                   />
                                   <div className="min-w-0">
                                     <div className="text-[13px] font-medium truncate">{p.name}</div>
@@ -531,37 +764,38 @@ function CreateInner({ session }: { session: Session }) {
                         )}
                       </div>
 
-                      {/* Move Up / Move Down / Remove Controls */}
-                      <div className="flex flex-col shrink-0">
-                        <button
-                          type="button"
-                          disabled={idx === 0}
-                          onClick={() => moveStop(idx, idx - 1)}
-                          aria-label={`Move ${roleLabel} up`}
-                          className="h-6 w-7 flex items-center justify-center rounded hover:bg-surface-variant disabled:opacity-25 cursor-pointer"
-                        >
-                          <Icon name="arrow_upward" className="text-[15px]" />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={idx === stops.length - 1}
-                          onClick={() => moveStop(idx, idx + 1)}
-                          aria-label={`Move ${roleLabel} down`}
-                          className="h-6 w-7 flex items-center justify-center rounded hover:bg-surface-variant disabled:opacity-25 cursor-pointer"
-                        >
-                          <Icon name="arrow_downward" className="text-[15px]" />
-                        </button>
-                      </div>
-
-                      {!isStart && !isEnd && (
-                        <button
-                          type="button"
-                          onClick={() => removeStop(s.id)}
-                          aria-label={`Remove ${roleLabel}`}
-                          className="h-8 w-8 flex items-center justify-center rounded-full text-on-surface-muted hover:bg-surface-variant cursor-pointer shrink-0"
-                        >
-                          <Icon name="close" className="text-[16px]" />
-                        </button>
+                      {/* Compact Reorder / Remove controls only when 3+ stops exist */}
+                      {stops.length > 2 && (
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => moveStop(idx, idx - 1)}
+                            aria-label={`Move ${roleLabel} up`}
+                            className="h-7 w-7 flex items-center justify-center rounded-full hover:bg-surface-variant disabled:opacity-25 cursor-pointer"
+                          >
+                            <Icon name="keyboard_arrow_up" className="text-[18px]" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === stops.length - 1}
+                            onClick={() => moveStop(idx, idx + 1)}
+                            aria-label={`Move ${roleLabel} down`}
+                            className="h-7 w-7 flex items-center justify-center rounded-full hover:bg-surface-variant disabled:opacity-25 cursor-pointer"
+                          >
+                            <Icon name="keyboard_arrow_down" className="text-[18px]" />
+                          </button>
+                          {!isStart && !isEnd && (
+                            <button
+                              type="button"
+                              onClick={() => removeStop(s.id)}
+                              aria-label={`Remove ${roleLabel}`}
+                              className="h-7 w-7 flex items-center justify-center rounded-full text-on-surface-muted hover:bg-separated/15 hover:text-separated cursor-pointer"
+                            >
+                              <Icon name="delete_outline" className="text-[16px]" />
+                            </button>
+                          )}
+                        </div>
                       )}
                     </div>
                   );
@@ -569,10 +803,15 @@ function CreateInner({ session }: { session: Session }) {
               </div>
 
               {/* Route Alternatives */}
-              <div className="space-y-2 pt-2">
+              <div className="space-y-2 pt-1">
                 <div className="flex items-center justify-between text-[12px] font-medium text-on-surface-muted">
                   <span>Route options</span>
-                  {loadingRoutes && <span>Finding routes…</span>}
+                  {loadingRoutes && (
+                    <span className="inline-flex items-center gap-1 text-primary">
+                      <Icon name="progress_activity" className="text-[14px] animate-spin" />
+                      Finding routes…
+                    </span>
+                  )}
                 </div>
                 {loadingRoutes ? (
                   <div className="space-y-2">
@@ -580,37 +819,93 @@ function CreateInner({ session }: { session: Session }) {
                     <div className="h-16 rounded-[12px] bg-surface-variant animate-pulse" />
                   </div>
                 ) : rawRoutes.length === 0 || routes.length === 0 ? (
-                  <div className="rounded-[12px] border border-dashed border-outline p-4 text-center text-[12px] text-on-surface-muted">
-                    Select start and arrival locations above to preview live routes.
+                  <div className="rounded-[14px] border border-outline/80 bg-surface-dim/50 p-3.5 space-y-3">
+                    <div className="flex items-start gap-2.5">
+                      <Icon name="route" className="text-[20px] text-primary shrink-0 mt-0.5" />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[13px] font-medium text-on-surface">
+                          {originStop?.place && !destStop?.place
+                            ? `Where are you heading from ${originStop.place.name}?`
+                            : "Choose Start and Arrival to preview live routes"}
+                        </div>
+                        <p className="text-[11px] text-on-surface-muted mt-0.5">
+                          Search a city above, tap the pin icon to pick directly on the map, or pick
+                          a popular destination below.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {destStop && !destStop.place && (
+                        <button
+                          type="button"
+                          onClick={() => startMapPick(destStop.id)}
+                          className="inline-flex h-8 items-center gap-1 rounded-full bg-primary text-on-primary px-3 text-[12px] font-medium hover:bg-primary-hover cursor-pointer"
+                        >
+                          <Icon name="add_location_alt" className="text-[15px]" />
+                          <span>Pick Arrival on map</span>
+                        </button>
+                      )}
+                      {destStop &&
+                        !destStop.place &&
+                        quickSuggestions.map((p) => (
+                          <button
+                            key={p.name}
+                            type="button"
+                            onClick={() =>
+                              setStops((prev) =>
+                                prev.map((item) =>
+                                  item.id === destStop.id
+                                    ? { ...item, place: p, query: p.name }
+                                    : item,
+                                ),
+                              )
+                            }
+                            className="inline-flex h-8 items-center gap-1 rounded-full border border-outline bg-surface px-3 text-[12px] font-medium text-on-surface hover:bg-surface-variant cursor-pointer"
+                          >
+                            <Icon name="north_east" className="text-[14px] text-primary" />
+                            <span>{p.name}</span>
+                          </button>
+                        ))}
+                    </div>
                   </div>
                 ) : (
                   routes.map((r, idx) => (
                     <button
                       key={`${r.name}-${idx}`}
                       type="button"
-                      onClick={() => setRouteIndex(idx)}
+                      onClick={() => {
+                        setRouteIndex(idx);
+                        setPreviewCamera("overview");
+                      }}
                       className={cn(
-                        "w-full rounded-[12px] border p-3 text-left transition-colors cursor-pointer flex items-center justify-between gap-3",
+                        "w-full rounded-[14px] border p-3 text-left transition-all cursor-pointer flex items-center justify-between gap-3",
                         routeIndex === idx
-                          ? "border-primary bg-primary-container/50"
+                          ? "border-primary bg-primary-container/45 shadow-1"
                           : "border-outline bg-surface hover:bg-surface-variant/50",
                       )}
                     >
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="text-[14px] font-medium text-on-surface truncate">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[14px] font-semibold text-on-surface truncate">
                             {r.name}
                           </span>
+                          {idx === 0 && (
+                            <span className="inline-flex items-center h-5 px-2 rounded-full bg-[#1E8E3E]/15 text-[#1E8E3E] text-[10px] font-semibold shrink-0">
+                              Fastest
+                            </span>
+                          )}
                           {routeIndex === idx && (
-                            <span className="inline-flex items-center h-5 px-2 rounded-full bg-primary text-on-primary text-[10px] font-medium shrink-0">
+                            <span className="inline-flex items-center h-5 px-2 rounded-full bg-primary text-on-primary text-[10px] font-semibold shrink-0">
                               Selected
                             </span>
                           )}
                         </div>
-                        <div className="text-[12px] text-on-surface-muted truncate">{r.via}</div>
+                        <div className="text-[12px] text-on-surface-muted truncate mt-0.5">
+                          {r.via}
+                        </div>
                       </div>
                       <div className="text-right tabular-nums shrink-0">
-                        <div className="text-[14px] font-medium text-primary">{r.hours}</div>
+                        <div className="text-[14px] font-semibold text-primary">{r.hours}</div>
                         <div className="text-[12px] text-on-surface-muted">{r.km} km</div>
                       </div>
                     </button>

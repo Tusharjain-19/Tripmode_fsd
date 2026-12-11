@@ -48,6 +48,9 @@ export type NotifyInput = {
 };
 
 const PREFS_KEY = "tripmode.notificationPrefs";
+const SEEN_DEDUP_KEY = "tripmode.seenNotifications";
+const COOLDOWN_KEY = "tripmode.notifyCooldowns";
+const DISMISSED_NOTICES_KEY = "tripmode.dismissedNotices";
 const MAX_HISTORY = 50;
 const MAX_TOASTS = 3;
 const DEFAULT_TOAST_TTL = 5500;
@@ -84,8 +87,43 @@ export function getNotificationPermission(): NotificationPermission | "unsupport
   return Notification.permission;
 }
 
-const cooldownMap = new Map<string, number>();
-const seenDedupIds = new Set<string>();
+function loadSessionJson<T>(key: string, fallback: T): T {
+  if (typeof sessionStorage === "undefined") return fallback;
+  try {
+    const raw = sessionStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function saveSessionJson(key: string, value: unknown): void {
+  if (typeof sessionStorage === "undefined") return;
+  try {
+    sessionStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function rememberDismissedNotice(tag?: string): void {
+  if (!tag || !tag.startsWith("ann:") || typeof localStorage === "undefined") return;
+  const noticeId = tag.slice(4);
+  if (!noticeId) return;
+  try {
+    const list = JSON.parse(localStorage.getItem(DISMISSED_NOTICES_KEY) ?? "[]") as string[];
+    if (!list.includes(noticeId)) {
+      localStorage.setItem(DISMISSED_NOTICES_KEY, JSON.stringify([...list, noticeId].slice(-50)));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+const cooldownMap = new Map<string, number>(
+  Object.entries(loadSessionJson<Record<string, number>>(COOLDOWN_KEY, {})),
+);
+const seenDedupIds = new Set<string>(loadSessionJson<string[]>(SEEN_DEDUP_KEY, []));
 const toastTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 let osEmitter: ((n: AppNotification) => void | Promise<void>) | null = null;
@@ -209,6 +247,7 @@ export const useNotificationStore = create<NotificationStoreState>((set, get) =>
         const first = seenDedupIds.values().next().value;
         if (first) seenDedupIds.delete(first);
       }
+      saveSessionJson(SEEN_DEDUP_KEY, Array.from(seenDedupIds));
     }
 
     if (input.cooldownKey) {
@@ -218,6 +257,7 @@ export const useNotificationStore = create<NotificationStoreState>((set, get) =>
         return null;
       }
       cooldownMap.set(input.cooldownKey, now);
+      saveSessionJson(COOLDOWN_KEY, Object.fromEntries(cooldownMap));
     }
 
     if (input.category === "chat" && state.prefs.quietChat && state.chatOpen && !tabHidden) {
@@ -338,6 +378,8 @@ export const useNotificationStore = create<NotificationStoreState>((set, get) =>
       clearTimeout(timer);
       toastTimers.delete(id);
     }
+    const target = get().toasts.find((t) => t.id === id) ?? get().items.find((i) => i.id === id);
+    rememberDismissedNotice(target?.tag);
     set((state) => ({
       toasts: state.toasts.filter((t) => t.id !== id),
     }));
@@ -346,6 +388,9 @@ export const useNotificationStore = create<NotificationStoreState>((set, get) =>
   clearAll: () => {
     for (const timer of toastTimers.values()) clearTimeout(timer);
     toastTimers.clear();
+    for (const item of get().items) {
+      rememberDismissedNotice(item.tag);
+    }
     set({ items: [], toasts: [] });
   },
 
@@ -353,6 +398,7 @@ export const useNotificationStore = create<NotificationStoreState>((set, get) =>
     for (const key of cooldownMap.keys()) {
       if (key.startsWith("trip:")) cooldownMap.delete(key);
     }
+    saveSessionJson(COOLDOWN_KEY, Object.fromEntries(cooldownMap));
     set((state) => {
       const remainingToasts = state.toasts.filter((t) => !t.tripScoped);
       return {
@@ -365,6 +411,14 @@ export const useNotificationStore = create<NotificationStoreState>((set, get) =>
   resetTestState: () => {
     cooldownMap.clear();
     seenDedupIds.clear();
+    if (typeof sessionStorage !== "undefined") {
+      try {
+        sessionStorage.removeItem(SEEN_DEDUP_KEY);
+        sessionStorage.removeItem(COOLDOWN_KEY);
+      } catch {
+        // ignore
+      }
+    }
     for (const timer of toastTimers.values()) clearTimeout(timer);
     toastTimers.clear();
     set({

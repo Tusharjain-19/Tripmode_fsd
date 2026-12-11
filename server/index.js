@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,6 +20,7 @@ import { closeStore, getStoreKind, initStore, store } from "./store.js";
 /** Build Express + HTTP + Socket.IO app (exported for integration tests). */
 export function createApp() {
   const app = express();
+  app.set("trust proxy", 1);
   const httpServer = http.createServer(app);
 
   const io = new SocketIOServer(httpServer, {
@@ -30,7 +32,12 @@ export function createApp() {
     maxHttpBufferSize: 512 * 1024, // 512 KB cap for 10s Opus voice clips
   });
 
-  app.use(helmet());
+  app.use(
+    helmet({
+      contentSecurityPolicy: false,
+      crossOriginEmbedderPolicy: false,
+    }),
+  );
   app.use(
     cors({
       origin: config.clientOrigins,
@@ -72,6 +79,35 @@ export function createApp() {
   app.use("/api", (_req, res) => {
     res.status(404).json({ error: "API endpoint not found" });
   });
+
+  // Serve built React SPA when running all-in-one production server (e.g. Render / Railway)
+  const distDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../dist");
+  const distIndex = path.join(distDir, "index.html");
+  if ((config.isProd || process.env.SERVE_STATIC === "true") && fs.existsSync(distIndex)) {
+    app.use(
+      express.static(distDir, {
+        index: false,
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith(".html") || filePath.endsWith("sw.js")) {
+            res.setHeader("Cache-Control", "no-cache");
+          } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+          }
+        },
+      }),
+    );
+
+    app.use((req, res, next) => {
+      if (
+        req.method === "GET" &&
+        !req.path.startsWith("/api") &&
+        !req.path.startsWith("/socket.io")
+      ) {
+        return res.sendFile(distIndex);
+      }
+      return next();
+    });
+  }
 
   // Express requires 4 parameters on error-handling middleware so Function.length === 4.
   // eslint-disable-next-line no-unused-vars

@@ -12,13 +12,26 @@ type AnnouncementItem = {
 };
 
 const DISMISSED_SYS_KEY = "tripmode.dismissedNotices";
+const SEEN_ANN_KEY = "tripmode.seenAnnouncements";
 
-function getDismissedNoticeIds(): string[] {
+function readStorageIds(key: string): string[] {
   if (typeof localStorage === "undefined") return [];
   try {
-    return JSON.parse(localStorage.getItem(DISMISSED_SYS_KEY) ?? "[]") as string[];
+    return JSON.parse(localStorage.getItem(key) ?? "[]") as string[];
   } catch {
     return [];
+  }
+}
+
+function rememberSeenAnnouncement(id: string): void {
+  if (typeof localStorage === "undefined") return;
+  try {
+    const cur = readStorageIds(SEEN_ANN_KEY);
+    if (!cur.includes(id)) {
+      localStorage.setItem(SEEN_ANN_KEY, JSON.stringify([...cur, id].slice(-100)));
+    }
+  } catch {
+    // ignore storage errors
   }
 }
 
@@ -196,27 +209,32 @@ export async function sendTestDeviceNotification(): Promise<void> {
   });
 }
 
-let announcementsSynced = false;
-
 /** Subscribe once at root to live server announcements and route them into the unified store. */
 export function useGlobalNotifications(): void {
   useEffect(() => {
-    void registerNotificationWorker();
+    if (!import.meta.env.DEV || getNotificationPermission() === "granted") {
+      void registerNotificationWorker();
+    }
     void syncExistingPushSubscription();
 
     let alive = true;
-    const syncAnnouncements = async (emitToasts: boolean) => {
+    const syncAnnouncements = async (livePush: boolean) => {
       try {
         const items = await apiFetch<AnnouncementItem[]>("/api/announcements");
         if (!alive || !Array.isArray(items)) return;
-        const dismissed = getDismissedNoticeIds();
+        const dismissed = readStorageIds(DISMISSED_SYS_KEY);
+        const alreadySeen = readStorageIds(SEEN_ANN_KEY);
         const store = useNotificationStore.getState();
 
         for (const item of items) {
           if (dismissed.includes(item.id)) continue;
           const isAlert = item.tone === "alert";
           const isCaution = item.tone === "caution";
-          store.notify({
+          const wasNotifiedBefore = alreadySeen.includes(item.id);
+          const shouldAlertUser =
+            !wasNotifiedBefore && (livePush || isAlert || (isCaution && item.source === "manual"));
+
+          const created = store.notify({
             category: "system",
             priority: isAlert ? "high" : "normal",
             title: item.title,
@@ -225,22 +243,28 @@ export function useGlobalNotifications(): void {
             tag: `ann:${item.id}`,
             actionUrl: "/",
             tripScoped: false,
-            skipToast: !emitToasts && !isAlert && !isCaution,
+            skipToast: !shouldAlertUser,
+            skipSound: !shouldAlertUser,
             speakText:
-              isAlert || isCaution
+              shouldAlertUser && (isAlert || isCaution)
                 ? item.body
                   ? `${item.title}. ${item.body}`
                   : item.title
                 : null,
           });
+          if (created && wasNotifiedBefore) {
+            store.markRead(created.id);
+          }
+          if (!wasNotifiedBefore) {
+            rememberSeenAnnouncement(item.id);
+          }
         }
-        announcementsSynced = true;
       } catch {
         // ignore offline errors
       }
     };
 
-    void syncAnnouncements(!announcementsSynced);
+    void syncAnnouncements(false);
 
     const sock = getSocket();
     const onAnnouncementsChanged = () => void syncAnnouncements(true);

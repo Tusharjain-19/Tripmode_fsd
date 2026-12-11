@@ -1,3 +1,4 @@
+import dns from "node:dns";
 import mongoose from "mongoose";
 import { config } from "./config.js";
 import { createMemoryStore } from "./store/memoryStore.js";
@@ -28,10 +29,27 @@ export async function initStore() {
     return storeKind;
   }
 
-  try {
+  const connectMongo = async () => {
     mongoose.set("strictQuery", true);
     await mongoose.connect(config.mongoUri, { serverSelectionTimeoutMS: 10000 });
     await mongoose.syncIndexes();
+  };
+
+  try {
+    try {
+      await connectMongo();
+    } catch (err) {
+      const msg = String(err?.message || "");
+      if (
+        config.mongoUri.startsWith("mongodb+srv://") &&
+        /querySrv|ECONNREFUSED|EREFUSED/i.test(msg)
+      ) {
+        dns.setServers(["8.8.8.8", "1.1.1.1"]);
+        await connectMongo();
+      } else {
+        throw err;
+      }
+    }
     activeStore = createMongoStore();
     storeKind = "mongo";
     console.log("[DB] Connected to MongoDB:", mongoose.connection.name);

@@ -53,6 +53,14 @@ export type MapWaypoint = {
   lng: number;
 };
 
+export type PreviewPin = {
+  id: string;
+  role: "start" | "stop" | "end";
+  label: string;
+  lng: number;
+  lat: number;
+};
+
 export type MapPoi = {
   id: string;
   name: string;
@@ -114,6 +122,9 @@ export function ConvoyMap({
   vehicles = [],
   stops = [],
   waypoints = [],
+  previewPins = [],
+  pickMode = false,
+  onMapPick,
   pois = [],
   onSelectPoi,
   sosMarker = null,
@@ -139,6 +150,9 @@ export function ConvoyMap({
   vehicles?: VehicleMarker[];
   stops?: MapStop[];
   waypoints?: MapWaypoint[];
+  previewPins?: PreviewPin[];
+  pickMode?: boolean;
+  onMapPick?: (lngLat: LngLat) => void;
   pois?: MapPoi[];
   onSelectPoi?: (poi: MapPoi) => void;
   sosMarker?: SosMarker | null;
@@ -163,10 +177,19 @@ export function ConvoyMap({
   const poiMarkersRef = useRef<Map<string, Marker>>(new Map());
   const sosMarkerRef = useRef<Marker | null>(null);
   const calloutMarkersRef = useRef<Marker[]>([]);
-  const endpointMarkersRef = useRef<{ origin?: Marker; dest?: Marker; waypoints: Marker[] }>({
+  const endpointMarkersRef = useRef<{
+    origin?: Marker;
+    dest?: Marker;
+    waypoints: Marker[];
+    preview: Marker[];
+  }>({
     waypoints: [],
+    preview: [],
   });
   const [fpsLow, setFpsLow] = useState(false);
+
+  const pickRef = useRef({ pickMode, onMapPick });
+  pickRef.current = { pickMode, onMapPick };
 
   const dataRef = useRef({
     route,
@@ -404,6 +427,12 @@ export function ConvoyMap({
     m.on("rotatestart", markFreeIfUserGesture);
     m.on("pitchstart", markFreeIfUserGesture);
 
+    m.on("click", (e) => {
+      if (pickRef.current.pickMode) {
+        pickRef.current.onMapPick?.([e.lngLat.lng, e.lngLat.lat]);
+      }
+    });
+
     const observer = new MutationObserver(() => {
       const darkNow = document.documentElement.classList.contains("dark");
       styleReadyRef.current = false;
@@ -440,6 +469,7 @@ export function ConvoyMap({
       endpoints.origin?.remove();
       endpoints.dest?.remove();
       endpoints.waypoints.forEach((w) => w.remove());
+      endpoints.preview.forEach((p) => p.remove());
       m.remove();
       mapRef.current = null;
       styleReadyRef.current = false;
@@ -538,7 +568,30 @@ export function ConvoyMap({
     endpointMarkersRef.current.origin?.remove();
     endpointMarkersRef.current.dest?.remove();
     endpointMarkersRef.current.waypoints.forEach((w) => w.remove());
-    endpointMarkersRef.current = { waypoints: [] };
+    endpointMarkersRef.current.preview.forEach((p) => p.remove());
+    endpointMarkersRef.current = { waypoints: [], preview: [] };
+
+    if (mode === "preview" && previewPins.length > 0 && route.length < 2) {
+      previewPins.forEach((pin, idx) => {
+        const el = document.createElement("div");
+        if (pin.role === "start") {
+          el.className =
+            "h-4 w-4 rounded-full bg-[#1E8E3E] border-[3px] border-white shadow-lg ring-4 ring-[#1E8E3E]/25";
+        } else if (pin.role === "end") {
+          el.className =
+            "h-7 w-7 rounded-full bg-[#D93025] border-2 border-white text-white flex items-center justify-center shadow-lg";
+          el.innerHTML = '<span class="ms text-[15px]">location_on</span>';
+        } else {
+          el.className =
+            "h-6 w-6 rounded-full bg-surface border-2 border-primary text-primary text-[11px] font-bold flex items-center justify-center shadow-md";
+          el.textContent = String(idx);
+        }
+        el.title = pin.label;
+        endpointMarkersRef.current.preview.push(
+          new maplibregl.Marker({ element: el }).setLngLat([pin.lng, pin.lat]).addTo(m),
+        );
+      });
+    }
 
     if (route.length >= 2) {
       const start = route[0]!;
@@ -604,7 +657,23 @@ export function ConvoyMap({
       return new maplibregl.Marker({ element: el }).setLngLat(c.coord).addTo(m);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [route, agreedRoute, trafficFeatures, alternatives, waypoints, alternativeCallouts]);
+  }, [
+    route,
+    agreedRoute,
+    trafficFeatures,
+    alternatives,
+    waypoints,
+    alternativeCallouts,
+    previewPins,
+    mode,
+  ]);
+
+  // Update crosshair cursor while interactive map pick mode is active
+  useEffect(() => {
+    const m = mapRef.current;
+    if (!m) return;
+    m.getCanvas().style.cursor = pickMode ? "crosshair" : "";
+  }, [pickMode]);
 
   // Camera modes (NAV_3D.md §1.4: pitch 60, dynamic zoom 17 -> 15.5, lower-third padding)
   useEffect(() => {
@@ -637,8 +706,20 @@ export function ConvoyMap({
       }
     }
 
-    const coords: LngLat[] = [...route, ...vehicles.map((v) => [v.lng, v.lat] as LngLat)];
-    if (coords.length >= 2) {
+    const coords: LngLat[] = [
+      ...route,
+      ...vehicles.map((v) => [v.lng, v.lat] as LngLat),
+      ...previewPins.map((p) => [p.lng, p.lat] as LngLat),
+    ];
+    if (coords.length === 1) {
+      m.flyTo({
+        center: coords[0]!,
+        zoom: Math.max(m.getZoom(), 11.5),
+        pitch: 0,
+        bearing: 0,
+        duration: reducedMotion ? 0 : 450,
+      });
+    } else if (coords.length >= 2) {
       const [minX, minY, maxX, maxY] = bbox(lineString(coords));
       m.fitBounds(
         [
@@ -646,7 +727,7 @@ export function ConvoyMap({
           [maxX, maxY],
         ],
         {
-          padding: mode === "preview" ? 48 : 80,
+          padding: mode === "preview" ? 56 : 80,
           pitch: 0,
           bearing: 0,
           maxZoom: 14,
@@ -654,7 +735,7 @@ export function ConvoyMap({
         },
       );
     }
-  }, [camera, mode, route, vehicles, meId, recenterTrigger]);
+  }, [camera, mode, route, vehicles, previewPins, meId, recenterTrigger]);
 
   // Sync pitstop pins
   useEffect(() => {

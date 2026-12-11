@@ -7,6 +7,7 @@ const envSchema = z.object({
   MONGODB_URI: z.string().optional().default(""),
   JWT_SECRET: z.string().optional().default(""),
   CLIENT_ORIGIN: z.string().default("http://localhost:5173"),
+  RENDER_EXTERNAL_URL: z.string().optional().default(""),
   ADMIN_EMAIL: z.string().email().default("admin@tripmode.app"),
   ADMIN_PASSWORD: z.string().optional().default("admin123"),
   ADMIN_PASSWORD_HASH: z.string().optional().default(""),
@@ -42,8 +43,9 @@ if (isProd) {
   }
 }
 
+const renderOrigin = env.RENDER_EXTERNAL_URL.trim().replace(/\/$/, "");
 const clientOrigins = env.CLIENT_ORIGIN.split(",")
-  .map((s) => s.trim())
+  .map((s) => s.trim().replace(/\/$/, ""))
   .filter(Boolean);
 
 export const config = {
@@ -55,6 +57,7 @@ export const config = {
   clientOrigins: Array.from(
     new Set([
       ...clientOrigins,
+      ...(renderOrigin ? [renderOrigin] : []),
       ...(isProd ? [] : ["http://localhost:5173", "http://127.0.0.1:5173"]),
     ]),
   ),

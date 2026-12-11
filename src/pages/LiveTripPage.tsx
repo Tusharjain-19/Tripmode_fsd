@@ -287,7 +287,6 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
   const navEngineRef = useRef<NavigationEngine | null>(null);
   const lastRerouteAtRef = useRef(0);
   const initialGpsRouteRef = useRef(false);
-  const knownStopsRef = useRef<Set<string> | null>(null);
   const startTimeRef = useRef(Date.now());
   const longestGapKmRef = useRef(0);
   const audioUnlockedRef = useRef(false);
@@ -550,7 +549,20 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
   usePublishPosition(trip.id, uid, activeFix, 2000);
 
   const positions = usePositions(trip.id);
-  const stops = useStops(trip.id);
+  const stops = useStops(trip.id, (stop) => {
+    if (stop.status === "dismissed") return;
+    useNotificationStore.getState().notify({
+      category: "stop",
+      priority: "normal",
+      title:
+        stop.status === "confirmed"
+          ? `Pitstop added: ${stop.name}`
+          : `Pitstop suggested: ${stop.name}`,
+      body: stop.reason || "Check the Stops tab on your convoy sheet.",
+      dedupId: `stop:${stop.id}`,
+      actionUrl: "/trip",
+    });
+  });
   const tripStatus = useTripStatus(trip.id, (newHostId, hostName) => {
     const label =
       newHostId === uid
@@ -750,32 +762,6 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
       }
     }
   }, [railVehicles]);
-
-  useEffect(() => {
-    if (!knownStopsRef.current) {
-      knownStopsRef.current = new Set(stops.map((s) => s.id));
-      return;
-    }
-    const store = useNotificationStore.getState();
-    for (const stop of stops) {
-      if (!knownStopsRef.current.has(stop.id)) {
-        knownStopsRef.current.add(stop.id);
-        if (stop.status !== "dismissed") {
-          store.notify({
-            category: "stop",
-            priority: "normal",
-            title:
-              stop.status === "confirmed"
-                ? `Pitstop added: ${stop.name}`
-                : `Pitstop suggested: ${stop.name}`,
-            body: stop.reason || "Check the Stops tab on your convoy sheet.",
-            dedupId: `stop:${stop.id}`,
-            actionUrl: "/trip",
-          });
-        }
-      }
-    }
-  }, [stops]);
 
   // Clear unread badge whenever chat tab becomes visible
   useEffect(() => {

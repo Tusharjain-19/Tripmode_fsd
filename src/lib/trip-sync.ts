@@ -331,27 +331,44 @@ export function useTripStatus(
 }
 
 /** Stops: the host sees suggestions and confirmed stops; members see confirmed only. */
-export function useStops(tripId: string | undefined) {
+export function useStops(tripId: string | undefined, onNewStop?: (stop: TripStop) => void) {
   const [stops, setStops] = useState<TripStop[]>([]);
+  const onNewRef = useRef(onNewStop);
+  onNewRef.current = onNewStop;
+
   useEffect(() => {
     if (!tripId) return;
     let alive = true;
+    let initialLoaded = false;
+    const seenIds = new Set<string>();
+
     const load = async () => {
       try {
         const data = await apiFetch<ApiStop[]>(`/api/trips/${encodeURIComponent(tripId)}/stops`);
         if (alive && Array.isArray(data)) {
-          setStops(
-            data.map((r) => ({
-              id: r.id,
-              name: r.name,
-              reason: r.reason,
-              query: r.query,
-              lng: r.lng,
-              lat: r.lat,
-              status: r.status as TripStop["status"],
-              at: new Date(r.created_at).getTime(),
-            })),
-          );
+          const mapped: TripStop[] = data.map((r) => ({
+            id: r.id,
+            name: r.name,
+            reason: r.reason,
+            query: r.query,
+            lng: r.lng,
+            lat: r.lat,
+            status: r.status as TripStop["status"],
+            at: new Date(r.created_at).getTime(),
+          }));
+
+          if (!initialLoaded) {
+            initialLoaded = true;
+            for (const s of mapped) seenIds.add(s.id);
+          } else {
+            for (const s of mapped) {
+              if (!seenIds.has(s.id)) {
+                seenIds.add(s.id);
+                onNewRef.current?.(s);
+              }
+            }
+          }
+          setStops(mapped);
         }
       } catch {
         // ignore transient fetch errors

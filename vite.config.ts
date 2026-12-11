@@ -19,12 +19,19 @@ export default defineConfig({
       "react-router-dom",
       "zustand",
       "socket.io-client",
+      "qrcode",
       "qrcode.react",
+      "jsqr",
       "three",
       "three/examples/jsm/loaders/GLTFLoader.js",
       "three/examples/jsm/utils/SkeletonUtils.js",
       "maplibre-gl",
       "osrm-text-instructions",
+      "@turf/along",
+      "@turf/bbox",
+      "@turf/helpers",
+      "@turf/length",
+      "@turf/nearest-point-on-line",
     ],
   },
   server: {
@@ -32,6 +39,9 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     allowedHosts: [".trycloudflare.com"],
+    watch: {
+      ignored: ["**/server/**", "**/.vapid-keys.local.json", "**/dist/**"],
+    },
     proxy: {
       "/api": {
         target: "http://localhost:5000",

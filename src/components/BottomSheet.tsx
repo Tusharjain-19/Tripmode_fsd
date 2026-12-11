@@ -85,7 +85,7 @@ export function BottomSheet({
         </div>
       )}
 
-      <div className="flex-1 overflow-y-auto px-4 py-3">{children}</div>
+      <div className="flex-1 overflow-y-auto no-scrollbar px-4 py-3">{children}</div>
 
       {footer && (
         <div className="border-t border-outline/60 bg-surface px-4 py-3 shrink-0">{footer}</div>
