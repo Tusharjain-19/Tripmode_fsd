@@ -13,7 +13,7 @@ class SoundSynthesizer {
       }
     }
     if (this.ctx && this.ctx.state === "suspended") {
-      void this.ctx.resume();
+      void this.ctx.resume().catch(() => undefined);
     }
     return this.ctx;
   }
@@ -96,58 +96,6 @@ class SoundSynthesizer {
         osc.start(now + idx * 0.1);
         osc.stop(now + idx * 0.1 + 0.26);
       });
-    } catch {
-      // ignore
-    }
-  }
-
-  /** PTT walkie-talkie chirp (start transmission) */
-  pttOpenChime() {
-    const ctx = this.getContext();
-    if (!ctx) return;
-    try {
-      const now = ctx.currentTime;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(1200, now);
-      osc.frequency.exponentialRampToValueAtTime(1800, now + 0.07);
-
-      gain.gain.setValueAtTime(0.15, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
-
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-
-      osc.start(now);
-      osc.stop(now + 0.09);
-    } catch {
-      // ignore
-    }
-  }
-
-  /** PTT walkie-talkie roger chirp (end transmission) */
-  pttCloseChime() {
-    const ctx = this.getContext();
-    if (!ctx) return;
-    try {
-      const now = ctx.currentTime;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(1800, now);
-      osc.frequency.exponentialRampToValueAtTime(900, now + 0.09);
-
-      gain.gain.setValueAtTime(0.12, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
-
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-
-      osc.start(now);
-      osc.stop(now + 0.11);
     } catch {
       // ignore
     }

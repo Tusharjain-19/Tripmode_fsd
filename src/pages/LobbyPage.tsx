@@ -1,6 +1,6 @@
 import { QRCodeSVG } from "qrcode.react";
 import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { ConvoyMap } from "@/components/ConvoyMap";
 import { Layout } from "@/components/Layout";
 import { Badge, Button, Card, Icon, Modal, RequireAuth, Toast, VehicleChip } from "@/components/UI";
@@ -28,7 +28,8 @@ export function LobbyPage() {
 
 function LobbyInner({ session }: { session: Session }) {
   const uid = session.user.id;
-  useRestoreTrip(true);
+  const { tripId: paramTripId } = useParams();
+  useRestoreTrip(true, paramTripId);
 
   const trip = useTrip((s) => s.trip);
   const me = useTrip((s) => s.me);
@@ -36,7 +37,7 @@ function LobbyInner({ session }: { session: Session }) {
   const clearActive = useTripStore((s) => s.clearActive);
   const navigate = useNavigate();
 
-  const routes = useRoutes();
+  const routes = useRoutes(trip?.id);
   const members = useMembers(trip?.id);
   const [qrOpen, setQrOpen] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -68,7 +69,7 @@ function LobbyInner({ session }: { session: Session }) {
         title: `Approved for ${trip.name}`,
         body: "The host approved your vehicle. You are in the convoy lobby.",
         dedupId: `approved:${trip.id}`,
-        actionUrl: "/lobby",
+        actionUrl: trip?.id ? `/lobby/${trip.id}` : "/lobby",
         speakText: `Approved to join ${trip.name}`,
       });
     }
@@ -90,11 +91,11 @@ function LobbyInner({ session }: { session: Session }) {
         title: trip ? `Convoy started: ${trip.name}` : "Convoy started",
         body: "Head out together — live convoy map is active.",
         ...(trip?.id ? { dedupId: `trip-live:${trip.id}` } : {}),
-        actionUrl: "/trip",
+        actionUrl: trip?.id ? `/trip/${trip.id}` : "/trip",
         skipToast: true,
         speakText: "Convoy started",
       });
-      navigate("/trip");
+      navigate(trip?.id ? `/trip/${trip.id}` : "/trip");
     }
   }, [tripStatus, mine?.approved, isHost, navigate, setActiveStatus, trip]);
 
@@ -188,7 +189,7 @@ function LobbyInner({ session }: { session: Session }) {
         await updateTripRemote(trip.id, { status: "live" });
       }
       setActiveStatus("live");
-      navigate("/trip");
+      navigate(trip.id ? `/trip/${trip.id}` : "/trip");
     } catch (err) {
       setToast(err instanceof Error ? err.message : "Could not start convoy. Please retry.");
     } finally {

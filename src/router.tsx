@@ -116,7 +116,23 @@ export const routes: RouteObject[] = [
         ),
       },
       {
+        path: "lobby/:tripId",
+        element: (
+          <Lazy>
+            <LobbyPage />
+          </Lazy>
+        ),
+      },
+      {
         path: "trip",
+        element: (
+          <Lazy>
+            <LiveTripPage />
+          </Lazy>
+        ),
+      },
+      {
+        path: "trip/:tripId",
         element: (
           <Lazy>
             <LiveTripPage />

@@ -18,7 +18,7 @@ export function HomePage() {
   const savedTrips = useTripStore((s) => s.savedTrips);
 
   const [showJoin, setShowJoin] = useState(false);
-  const [digits, setDigits] = useState<string[]>(["", "", "", "", "", ""]);
+  const [digits, setDigits] = useState<string[]>(["", "", "", "", "", "", "", ""]);
   const boxRefs = useRef<(HTMLInputElement | null)[]>([]);
 
   useRestoreTrip(Boolean(session));
@@ -47,15 +47,15 @@ export function HomePage() {
 
     // Handle paste of multi-character code
     if (clean.length > 1) {
-      const next = ["", "", "", "", "", ""];
+      const next = ["", "", "", "", "", "", "", ""];
       clean
-        .slice(0, 6)
+        .slice(0, 8)
         .split("")
         .forEach((ch, i) => {
           next[i] = ch;
         });
       setDigits(next);
-      const focusIdx = Math.min(5, clean.length);
+      const focusIdx = Math.min(7, clean.length);
       boxRefs.current[focusIdx]?.focus();
       return;
     }
@@ -64,7 +64,7 @@ export function HomePage() {
     const next = [...digits];
     next[idx] = clean;
     setDigits(next);
-    if (idx < 5) boxRefs.current[idx + 1]?.focus();
+    if (idx < 7) boxRefs.current[idx + 1]?.focus();
   };
 
   const handleKeyDown = (idx: number, e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -79,7 +79,14 @@ export function HomePage() {
   };
 
   const activeName = trip?.name ?? activeMeta?.tripName;
-  const activeTarget = activeMeta?.status === "live" ? "/trip" : "/lobby";
+  const activeTripId = trip?.id ?? activeMeta?.tripId;
+  const activeTarget = activeTripId
+    ? activeMeta?.status === "live"
+      ? `/trip/${activeTripId}`
+      : `/lobby/${activeTripId}`
+    : activeMeta?.status === "live"
+      ? "/trip"
+      : "/lobby";
 
   return (
     <Layout>
@@ -145,12 +152,12 @@ export function HomePage() {
             <form onSubmit={submitJoin} className="pt-4 border-t border-outline space-y-4">
               <div className="flex items-center justify-between">
                 <span className="text-[13px] font-medium text-on-surface">
-                  Enter 6-character invite code
+                  Enter 8-character invite code
                 </span>
                 <span className="text-[12px] text-on-surface-muted">Paste supported</span>
               </div>
 
-              <div className="grid grid-cols-6 gap-2">
+              <div className="grid grid-cols-4 sm:grid-cols-8 gap-2">
                 {digits.map((d, idx) => (
                   <input
                     key={idx}
@@ -159,7 +166,7 @@ export function HomePage() {
                     }}
                     type="text"
                     inputMode="text"
-                    maxLength={6}
+                    maxLength={8}
                     value={d}
                     onChange={(e) => handleDigitChange(idx, e.target.value)}
                     onKeyDown={(e) => handleKeyDown(idx, e)}

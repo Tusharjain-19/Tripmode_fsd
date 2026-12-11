@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError, apiFetch } from "./api";
 import type { AvatarId } from "./avatars";
 import { fetchRoutes, setRoutes, type RawRoute } from "./geo";
-import { getSocket, subscribeTripRoom } from "./socket";
+import { getSocket, rejoinTripRoom, subscribeTripRoom } from "./socket";
 import { tripStore, type Me, type TripConfig, type VehicleColor } from "./trip-store";
 
 export type Member = {
@@ -108,11 +108,26 @@ type ApiStop = {
 const ACTIVE_KEY = "tripmode.activeTrip";
 export const rememberTrip = (id: string | null) => {
   if (typeof window === "undefined") return;
-  if (id) localStorage.setItem(ACTIVE_KEY, id);
-  else localStorage.removeItem(ACTIVE_KEY);
+  try {
+    if (id) {
+      sessionStorage.setItem(ACTIVE_KEY, id);
+      localStorage.setItem(ACTIVE_KEY, id);
+    } else {
+      sessionStorage.removeItem(ACTIVE_KEY);
+      localStorage.removeItem(ACTIVE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
 };
-export const rememberedTrip = () =>
-  typeof window === "undefined" ? null : localStorage.getItem(ACTIVE_KEY);
+export const rememberedTrip = () => {
+  if (typeof window === "undefined") return null;
+  try {
+    return sessionStorage.getItem(ACTIVE_KEY) ?? localStorage.getItem(ACTIVE_KEY);
+  } catch {
+    return null;
+  }
+};
 
 const toMember = (r: ApiMember): Member => ({
   userId: r.user_id,
@@ -150,8 +165,9 @@ export async function createTripRemote(
     }),
   });
 
-  tripStore.setTrip({ ...trip, id: created.id, hostId: userId });
+  tripStore.setTrip({ ...trip, id: created.id, hostId: userId, inviteCode: created.invite_code });
   rememberTrip(created.id);
+  setRoutes(routes, created.id);
   return created.id;
 }
 
@@ -201,7 +217,7 @@ export async function loadTrip(id: string) {
   }
 
   const rawRoutes = data.routes || [];
-  setRoutes(rawRoutes);
+  setRoutes(rawRoutes, data.id);
 
   // If routes only have straight-line fallback (<= 2 coords), enrich with real highway geometry in background
   if (
@@ -215,7 +231,7 @@ export async function loadTrip(id: string) {
     const to = rawRoutes[0].coords[rawRoutes[0].coords.length - 1] as [number, number];
     void fetchRoutes(from, to).then((enriched) => {
       if (enriched.length > 0 && enriched[0]!.coords.length > 2) {
-        setRoutes(enriched);
+        setRoutes(enriched, data.id);
         void apiFetch(`/api/trips/${encodeURIComponent(id)}`, {
           method: "PATCH",
           body: JSON.stringify({ routes: enriched }),
@@ -342,7 +358,11 @@ export function useStops(tripId: string | undefined, onNewStop?: (stop: TripStop
   onNewRef.current = onNewStop;
 
   useEffect(() => {
-    if (!tripId) return;
+    if (!tripId) {
+      setStops([]);
+      return;
+    }
+    setStops([]);
     let alive = true;
     let initialLoaded = false;
     const seenIds = new Set<string>();
@@ -457,7 +477,6 @@ export async function invitePreview(code: string) {
     throw new Error("Invalid invite code format.");
   }
   return apiFetch<{
-    id: string;
     name: string;
     destination: string;
     status?: "lobby" | "live" | "ended";
@@ -467,36 +486,42 @@ export async function invitePreview(code: string) {
   } | null>(`/api/invites/${encodeURIComponent(clean)}`);
 }
 
-/** Restore the remembered trip after reload. Returns true while restoration is in progress. */
-export function useRestoreTrip(enabled: boolean): boolean {
-  const [restoring, setRestoring] = useState(() =>
-    Boolean(enabled && !tripStore.get().trip?.id && rememberedTrip()),
-  );
+/** Restore the remembered or URL-scoped trip after reload/navigation. */
+export function useRestoreTrip(enabled: boolean, targetTripId?: string): boolean {
+  const [restoring, setRestoring] = useState(() => {
+    if (!enabled) return false;
+    const desiredId = targetTripId || rememberedTrip();
+    return Boolean(desiredId && tripStore.get().trip?.id !== desiredId);
+  });
 
   useEffect(() => {
-    if (!enabled || tripStore.get().trip?.id) {
+    if (!enabled) {
       setRestoring(false);
       return;
     }
-    const id = rememberedTrip();
-    if (!id) {
+    const desiredId = targetTripId || rememberedTrip();
+    if (!desiredId || tripStore.get().trip?.id === desiredId) {
       setRestoring(false);
       return;
     }
     let alive = true;
     setRestoring(true);
-    void loadTrip(id).finally(() => {
-      if (alive) setRestoring(false);
-    });
+    void loadTrip(desiredId)
+      .then((loaded) => {
+        if (loaded?.id && targetTripId) rememberTrip(loaded.id);
+      })
+      .finally(() => {
+        if (alive) setRestoring(false);
+      });
     return () => {
       alive = false;
     };
-  }, [enabled]);
+  }, [enabled, targetTripId]);
 
   return restoring;
 }
 
-/** Live member list + initial loading flag. */
+/** Live member list + initial loading flag, strictly scoped to `tripId`. */
 export function useMembersState(tripId: string | undefined): {
   members: Member[];
   loading: boolean;
@@ -509,6 +534,7 @@ export function useMembersState(tripId: string | undefined): {
       setLoadedTripId(null);
       return;
     }
+    setMembers([]);
     let alive = true;
     const load = async () => {
       try {
@@ -526,23 +552,44 @@ export function useMembersState(tripId: string | undefined): {
 
     const unsubRoom = subscribeTripRoom(tripId);
     const sock = getSocket();
-    const onChanged = (p: { tripId: string }) => {
+    const onChanged = (p: { tripId?: string }) => {
       if (p.tripId === tripId) void load();
     };
-    const onMemberUpdated = (p: { userId?: string; avatar?: { id: AvatarId; colour: string } }) => {
+    const onMemberUpdated = (p: {
+      tripId?: string;
+      user_id?: string;
+      userId?: string;
+      avatar?: { id: AvatarId; colour: string };
+    }) => {
+      if (p.tripId && p.tripId !== tripId) return;
+      const uid = p.userId ?? p.user_id;
       const nextAvatar = p.avatar;
-      if (!p.userId || !nextAvatar) return;
-      setMembers((prev) =>
-        prev.map((m) => (m.userId === p.userId ? { ...m, avatar: nextAvatar } : m)),
-      );
+      if (!uid || !nextAvatar) return;
+      setMembers((prev) => prev.map((m) => (m.userId === uid ? { ...m, avatar: nextAvatar } : m)));
+    };
+    const onApproved = (p: { tripId?: string }) => {
+      if (p.tripId !== tripId) return;
+      rejoinTripRoom(tripId);
+      void loadTrip(tripId);
+      void load();
+    };
+    const onKicked = (p: { tripId?: string }) => {
+      if (p.tripId !== tripId) return;
+      rememberTrip(null);
+      tripStore.setTrip(null);
+      setMembers([]);
     };
     sock.on("members:changed", onChanged);
     sock.on("member:updated", onMemberUpdated);
+    sock.on("member:approved", onApproved);
+    sock.on("member:kicked", onKicked);
 
     return () => {
       alive = false;
       sock.off("members:changed", onChanged);
       sock.off("member:updated", onMemberUpdated);
+      sock.off("member:approved", onApproved);
+      sock.off("member:kicked", onKicked);
       unsubRoom();
     };
   }, [tripId]);
@@ -554,15 +601,20 @@ export function useMembers(tripId: string | undefined) {
   return useMembersState(tripId).members;
 }
 
-/** Live positions of every member, keyed by user id. */
+/** Live positions of every member, strictly scoped & reset per `tripId`. */
 export function usePositions(tripId: string | undefined) {
   const [positions, setPositions] = useState<Record<string, Position>>({});
   useEffect(() => {
-    if (!tripId) return;
+    if (!tripId) {
+      setPositions({});
+      return;
+    }
+    setPositions({});
     let alive = true;
 
-    const put = (r: ApiPosition) => {
+    const put = (r: ApiPosition & { trip_id?: string }) => {
       if (!alive) return;
+      if (r.trip_id && r.trip_id !== tripId) return;
       setPositions((p) => ({
         ...p,
         [r.user_id]: {
@@ -582,7 +634,8 @@ export function usePositions(tripId: string | undefined) {
 
     const unsubRoom = subscribeTripRoom(tripId);
     const sock = getSocket();
-    const onRemoved = ({ userId }: { userId: string }) => {
+    const onRemoved = ({ tripId: evTripId, userId }: { tripId?: string; userId: string }) => {
+      if (evTripId && evTripId !== tripId) return;
       setPositions((p) => Object.fromEntries(Object.entries(p).filter(([k]) => k !== userId)));
     };
     sock.on("position:updated", put);
@@ -703,7 +756,11 @@ export function useMessages(tripId: string | undefined, onNew?: (m: TripMessage)
   cb.current = onNew;
 
   useEffect(() => {
-    if (!tripId) return;
+    if (!tripId) {
+      setMessages([]);
+      return;
+    }
+    setMessages([]);
     let alive = true;
     const map = (r: ApiMessage): TripMessage => ({
       id: r.id,
@@ -721,7 +778,8 @@ export function useMessages(tripId: string | undefined, onNew?: (m: TripMessage)
 
     const unsubRoom = subscribeTripRoom(tripId);
     const sock = getSocket();
-    const onMsg = (row: ApiMessage) => {
+    const onMsg = (row: ApiMessage & { trip_id?: string }) => {
+      if (row.trip_id && row.trip_id !== tripId) return;
       const m = map(row);
       setMessages((ms) => (ms.some((x) => x.id === m.id) ? ms : [...ms, m]));
       cb.current?.(m);

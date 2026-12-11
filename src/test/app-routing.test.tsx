@@ -9,8 +9,17 @@ describe("App routing", () => {
     expect(matches?.length).toBeGreaterThan(0);
   });
 
-  it("matches /create, /lobby, /trip, /summary, /admin, and /join/:code", () => {
-    for (const path of ["/create", "/lobby", "/trip", "/summary", "/admin", "/join/ABC123"]) {
+  it("matches /create, /lobby, /lobby/:tripId, /trip, /trip/:tripId, /summary, /admin, and /join/:code", () => {
+    for (const path of [
+      "/create",
+      "/lobby",
+      "/lobby/trip-1",
+      "/trip",
+      "/trip/trip-1",
+      "/summary",
+      "/admin",
+      "/join/ABC12345",
+    ]) {
       const matches = matchRoutes(routes, path);
       expect(matches, `Expected route match for ${path}`).not.toBeNull();
     }

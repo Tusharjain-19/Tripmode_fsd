@@ -103,7 +103,7 @@ export function createAutomationEngine(io) {
       const created = await publishAutoNotice({
         ruleId,
         title: "Drive Safe — Hands-Free Mode",
-        body: "Use Quick Alerts or Push-to-Talk instead of typing while driving. Live GPS stays private to your convoy.",
+        body: "Use Quick Alerts or Convoy Chat instead of typing while driving. Live GPS stays private to your convoy.",
         tone: "info",
         ttlHours: 2,
       });

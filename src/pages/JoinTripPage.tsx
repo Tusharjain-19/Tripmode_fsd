@@ -14,7 +14,6 @@ const AvatarPicker = lazyRetry(
 );
 
 type Preview = {
-  id: string;
   name: string;
   destination: string;
   status?: "lobby" | "live" | "ended";
@@ -96,10 +95,10 @@ function JoinInner() {
         consentAt: Date.now(),
         ready: false,
       });
-      await joinTripRemote(code, tripStore.get().me);
+      const joinedId = await joinTripRemote(code, tripStore.get().me);
       const t = tripStore.get().trip;
       if (t) setStoreTrip(t, preview.status === "live" ? "live" : "lobby");
-      navigate("/lobby");
+      navigate(`/lobby/${joinedId}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not join convoy.");
     } finally {

@@ -113,8 +113,9 @@ const build = (raw: RawRoute[]): RouteOption[] => {
   });
 };
 
-/** Active route options. Mutated in place by setRoutes; subscribe via subscribeRoutes. */
+/** Active route options. Scoped by tripId when provided so concurrent convoys never mix routes. */
 export const ROUTES: RouteOption[] = [];
+const ROUTES_BY_TRIP = new Map<string, RouteOption[]>();
 let version = 0;
 const listeners = new Set<() => void>();
 export const getRoutesVersion = () => version;
@@ -124,20 +125,27 @@ export const subscribeRoutes = (l: () => void) => {
     listeners.delete(l);
   };
 };
-export function setRoutes(raw: RawRoute[]) {
+export function setRoutes(raw: RawRoute[], tripId?: string) {
   if (!raw.length) return;
-  ROUTES.splice(0, ROUTES.length, ...build(raw));
+  const built = build(raw);
+  if (tripId) {
+    ROUTES_BY_TRIP.set(tripId, built);
+  }
+  ROUTES.splice(0, ROUTES.length, ...built);
   version += 1;
   listeners.forEach((l) => l());
 }
 
 /** Reactive hook to re-render whenever the convoy route corridors are updated. */
-export function useRoutes(): RouteOption[] {
+export function useRoutes(tripId?: string): RouteOption[] {
   const [_, setV] = useState(0);
   useEffect(() => {
     const unsub = subscribeRoutes(() => setV((v) => v + 1));
     return () => unsub();
   }, []);
+  if (tripId && ROUTES_BY_TRIP.has(tripId)) {
+    return ROUTES_BY_TRIP.get(tripId)!;
+  }
   return ROUTES;
 }
 

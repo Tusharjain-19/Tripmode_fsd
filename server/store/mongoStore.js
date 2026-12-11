@@ -130,9 +130,13 @@ export function createMongoStore() {
       return cleanDoc(doc);
     },
 
-    async updateStop(stopId, patch) {
+    async updateStop(tripId, stopId, patch) {
       return cleanDoc(
-        await StopModel.findByIdAndUpdate(stopId, { $set: patch }, { returnDocument: "after" }),
+        await StopModel.findOneAndUpdate(
+          { _id: stopId, trip_id: tripId },
+          { $set: patch },
+          { returnDocument: "after" },
+        ),
       );
     },
 

@@ -160,9 +160,9 @@ export function createMemoryStore() {
       return { ...stop };
     },
 
-    async updateStop(stopId, patch) {
+    async updateStop(tripId, stopId, patch) {
       const existing = mem.stops.get(stopId);
-      if (!existing) return null;
+      if (!existing || existing.trip_id !== tripId) return null;
       const updated = { ...existing, ...patch };
       mem.stops.set(stopId, updated);
       return { ...updated };

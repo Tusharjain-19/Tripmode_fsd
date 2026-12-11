@@ -71,7 +71,9 @@ export function QrScannerModal({
           stream = s;
           if (videoRef.current) {
             videoRef.current.srcObject = s;
-            void videoRef.current.play();
+            void videoRef.current.play().catch(() => {
+              setCamError("Camera preview could not start. Enter code manually below.");
+            });
             rafId = requestAnimationFrame(scanFrame);
           }
         })

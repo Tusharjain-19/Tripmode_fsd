@@ -1,9 +1,6 @@
 import { z } from "zod";
 import { socketAuth } from "./auth.js";
-import { RateBucket } from "./lib/rateBucket.js";
 import { store } from "./store.js";
-
-const socketLimiter = new RateBucket();
 
 const avatarUpdateSchema = z.object({
   tripId: z.string().min(1),
@@ -11,21 +8,35 @@ const avatarUpdateSchema = z.object({
   colour: z.string().regex(/^#[0-9A-Fa-f]{6}$/),
 });
 
-/** Configure authenticated Socket.IO rooms for live convoy tracking, avatar sync, and PTT relay. */
+/** Configure authenticated Socket.IO rooms with strict per-convoy approval and isolation. */
 export function registerSocketHandlers(io) {
   io.use(socketAuth);
 
   io.on("connection", (socket) => {
     const userId = socket.data.userId;
+    // Private user-scoped room for targeted approval/kick notifications & room eviction
+    socket.join(`user:${userId}`);
 
     socket.on("trip:join", async (tripId) => {
       if (typeof tripId !== "string" || !tripId) return;
       const trip = await store.getTripById(tripId);
-      if (!trip) return;
+      if (!trip || trip.status === "ended") {
+        socket.emit("error:event", {
+          code: "TRIP_ENDED",
+          message: "Trip not found or already ended",
+        });
+        return;
+      }
 
       const member = await store.getMember(tripId, userId);
-      if (trip.host_id !== userId && !member) {
+      const isHost = trip.host_id === userId;
+      if (!isHost && !member) {
         socket.emit("error:event", { code: "FORBIDDEN", message: "Not a member of this trip" });
+        return;
+      }
+      if (!isHost && !member.approved) {
+        // Waiting-room callers must NOT receive live GPS, chat, or stop broadcasts before approval
+        socket.emit("trip:waiting", { tripId });
         return;
       }
 
@@ -41,13 +52,17 @@ export function registerSocketHandlers(io) {
       }
     });
 
-    // Live avatar update from driving screen
+    // Live avatar update from driving screen (approved members or host only)
     socket.on("member:avatar", async (payload) => {
       const parsed = avatarUpdateSchema.safeParse(payload);
       if (!parsed.success) return;
       const { tripId, avatarId, colour } = parsed.data;
+      const trip = await store.getTripById(tripId);
+      if (!trip || trip.status === "ended") return;
+
       const existing = await store.getMember(tripId, userId);
-      if (!existing) return;
+      const isHost = trip.host_id === userId;
+      if (!isHost && (!existing || !existing.approved)) return;
 
       const vehicle_type = avatarId === "scooter" || avatarId === "motorbike" ? "bike" : "car";
       const updated = await store.upsertMember(tripId, userId, {
@@ -55,35 +70,14 @@ export function registerSocketHandlers(io) {
         vehicle_type,
       });
 
-      io.to(`trip:${tripId}`).emit("member:updated", updated);
+      io.to(`trip:${tripId}`).emit("member:updated", { ...updated, tripId });
       io.to(`trip:${tripId}`).emit("members:changed", { tripId });
-    });
-
-    // Ephemeral Push-to-Talk audio relay (zero database storage, <= 10s, rate-limited 1 per 3s)
-    socket.on("voice:clip", async ({ tripId, clip }) => {
-      if (typeof tripId !== "string" || !tripId || !clip) return;
-      if (typeof clip.durationMs === "number" && clip.durationMs > 10_000) return;
-      if (!socketLimiter.allow(`ptt:${userId}`, 1, 3000)) {
-        socket.emit("error:event", {
-          code: "RATE_LIMIT",
-          message: "Please wait before talking again.",
-        });
-        return;
-      }
-
-      const member = await store.getMember(tripId, userId);
-      if (!member?.approved) return;
-
-      socket.to(`trip:${tripId}`).emit("voice:clip", {
-        ...clip,
-        senderId: userId,
-      });
     });
 
     socket.on("disconnect", () => {
       if (socket.data.tripIds) {
         for (const tripId of socket.data.tripIds) {
-          socket.to(`trip:${tripId}`).emit("member:presence", { userId, online: false });
+          socket.to(`trip:${tripId}`).emit("member:presence", { tripId, userId, online: false });
         }
       }
     });

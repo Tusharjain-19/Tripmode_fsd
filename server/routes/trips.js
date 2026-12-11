@@ -35,6 +35,24 @@ const joinLimiter = rateLimit({
   message: { error: "Too many join attempts, please wait a minute." },
 });
 
+const inviteLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: () => config.nodeEnv === "test",
+  message: { error: "Too many invite lookups, please wait a minute." },
+});
+
+const createTripLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: () => config.nodeEnv === "test",
+  message: { error: "Too many trips created, please wait a minute." },
+});
+
 const AVATAR_IDS = ["puck", "hatch", "sedan", "suv", "pickup", "sport", "scooter", "motorbike"];
 
 const avatarSchema = z.object({
@@ -156,8 +174,8 @@ export function createTripsRouter(io, pushService = null) {
     }
   };
 
-  /** Public invite preview (supports pre-start and mid-trip joins). */
-  router.get("/invites/:code", async (req, res) => {
+  /** Public invite preview (rate-limited, never exposes internal trip id). */
+  router.get("/invites/:code", inviteLimiter, async (req, res) => {
     const code = String(req.params.code || "")
       .trim()
       .toUpperCase();
@@ -166,7 +184,6 @@ export function createTripsRouter(io, pushService = null) {
     const members = await store.listMembers(trip.id);
     const approved = members.filter((m) => m.approved);
     return res.json({
-      id: trip.id,
       name: trip.name,
       destination: trip.destination,
       status: trip.status || "lobby",
@@ -177,7 +194,7 @@ export function createTripsRouter(io, pushService = null) {
   });
 
   /** Create a new convoy trip and automatically add the host as Member A. */
-  router.post("/trips", requireAuth, async (req, res) => {
+  router.post("/trips", requireAuth, createTripLimiter, async (req, res) => {
     const parsed = createTripSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({ error: "Invalid trip data." });
@@ -186,8 +203,8 @@ export function createTripsRouter(io, pushService = null) {
 
     let trip = null;
     for (let attempt = 0; attempt < 5; attempt++) {
-      const code =
-        attempt === 0 && b.inviteCode ? b.inviteCode.toUpperCase() : generateInviteCode();
+      // Always generate cryptographically random server-side invite codes
+      const code = generateInviteCode();
       try {
         trip = await store.createTrip({
           host_id: req.user.id,
@@ -297,14 +314,27 @@ export function createTripsRouter(io, pushService = null) {
     return res.json({ tripId: trip.id });
   });
 
-  /** Load full trip details (members of trip only, including pending waiting in lobby). */
+  /** Load full trip details (routes & invite code redacted until approved by host). */
   router.get("/trips/:id", requireAuth, async (req, res) => {
     const trip = await store.getTripById(req.params.id);
     if (!trip) return res.status(404).json({ error: "Trip not found" });
 
+    const isHost = trip.host_id === req.user.id;
     const member = await store.getMember(trip.id, req.user.id);
-    if (trip.host_id !== req.user.id && !member) {
+    if (!isHost && !member) {
       return res.status(403).json({ error: "Not a member of this trip" });
+    }
+    if (!isHost && member && !member.approved) {
+      return res.json({
+        id: trip.id,
+        host_id: trip.host_id,
+        name: trip.name,
+        status: trip.status,
+        require_approval: trip.require_approval,
+        approved: false,
+        pending: true,
+        routes: [],
+      });
     }
     return res.json(trip);
   });
@@ -383,6 +413,9 @@ export function createTripsRouter(io, pushService = null) {
   router.patch("/trips/:id/members/:userId", requireAuth, async (req, res) => {
     const trip = await store.getTripById(req.params.id);
     if (!trip) return res.status(404).json({ error: "Trip not found" });
+    if (trip.status === "ended") {
+      return res.status(410).json({ error: "Trip has already ended." });
+    }
 
     const parsed = patchMemberSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -401,19 +434,24 @@ export function createTripsRouter(io, pushService = null) {
 
     const updated = await store.upsertMember(trip.id, targetUserId, patch);
     io.to(`trip:${trip.id}`).emit("members:changed", { tripId: trip.id });
-    if (isHost && patch.approved === true && targetUserId !== req.user.id && pushService) {
-      void pushService.sendToUsers([targetUserId], {
-        title: `Approved for ${trip.name}`,
-        body: "The convoy host approved your request. Tap to open the lobby.",
-        category: "convoy",
-        tag: `trip-approved-${trip.id}`,
-        url: trip.status === "live" ? "/trip" : "/lobby",
-      });
+    if (isHost && patch.approved === true) {
+      io.to(`user:${targetUserId}`).emit("member:approved", { tripId: trip.id });
+      if (targetUserId !== req.user.id && pushService) {
+        void pushService.sendToUsers([targetUserId], {
+          title: `Approved for ${trip.name}`,
+          body: "The convoy host approved your request. Tap to open the lobby.",
+          category: "convoy",
+          tag: `trip-approved-${trip.id}`,
+          url: trip.status === "live" ? "/trip" : "/lobby",
+        });
+      }
+    } else if (isHost && patch.approved === false && targetUserId !== req.user.id) {
+      io.in(`user:${targetUserId}`).socketsLeave(`trip:${trip.id}`);
     }
     return res.json(updated);
   });
 
-  /** Leave trip or remove member (host). If host leaves, auto-assign host or end empty convoy. */
+  /** Leave trip or remove member (host). Evicts kicked sockets immediately. */
   router.delete("/trips/:id/members/:userId", requireAuth, async (req, res) => {
     const trip = await store.getTripById(req.params.id);
     if (!trip) return res.status(404).json({ error: "Trip not found" });
@@ -425,7 +463,10 @@ export function createTripsRouter(io, pushService = null) {
 
     pendingPosWrites.delete(`${trip.id}:${targetUserId}`);
     await store.removeMember(trip.id, targetUserId);
-    io.to(`trip:${trip.id}`).emit("position:removed", { userId: targetUserId });
+    io.to(`trip:${trip.id}`).emit("position:removed", { tripId: trip.id, userId: targetUserId });
+    // Immediately revoke Socket.IO room access for the removed/leaving user
+    io.to(`user:${targetUserId}`).emit("member:kicked", { tripId: trip.id });
+    io.in(`user:${targetUserId}`).socketsLeave(`trip:${trip.id}`);
 
     // Host left the convoy -> promote next member (prefer approved) or end trip if none remain
     if (targetUserId === trip.host_id) {
@@ -534,13 +575,19 @@ export function createTripsRouter(io, pushService = null) {
     return res.json(messages);
   });
 
-  /** Post a chat, quick alert, or SOS message with server-side rate limiting. */
+  /** Post a chat, quick alert, or SOS message with server-side rate limiting & permission checks. */
   router.post("/trips/:id/messages", requireAuth, requireMember, async (req, res) => {
+    if (req.trip.status === "ended") {
+      return res.status(410).json({ error: "Trip has already ended." });
+    }
     const parsed = messageSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({ error: "Invalid message payload." });
     }
     const { kind } = parsed.data;
+    if (kind === "quick" && req.trip.alerts_by === "host" && req.trip.host_id !== req.user.id) {
+      return res.status(403).json({ error: "Only the host can send quick alerts in this convoy." });
+    }
     const cleanBody = parsed.data.body
       // eslint-disable-next-line no-control-regex
       .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "")
@@ -604,6 +651,9 @@ export function createTripsRouter(io, pushService = null) {
 
   /** Create a confirmed stop. */
   router.post("/trips/:id/stops", requireAuth, requireMember, async (req, res) => {
+    if (req.trip.status === "ended") {
+      return res.status(410).json({ error: "Trip has already ended." });
+    }
     const parsed = stopSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({ error: "Invalid stop data." });
@@ -628,20 +678,26 @@ export function createTripsRouter(io, pushService = null) {
     return res.status(201).json(stop);
   });
 
-  /** Confirm or dismiss a stop (host only). */
+  /** Confirm or dismiss a stop scoped strictly to this trip (host only). */
   router.patch("/trips/:id/stops/:stopId", requireAuth, requireHost, async (req, res) => {
+    if (req.trip.status === "ended") {
+      return res.status(410).json({ error: "Trip has already ended." });
+    }
     const parsed = patchStopSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({ error: "Invalid stop update." });
     }
-    const updated = await store.updateStop(req.params.stopId, parsed.data);
+    const updated = await store.updateStop(req.trip.id, req.params.stopId, parsed.data);
     if (!updated) return res.status(404).json({ error: "Stop not found" });
     io.to(`trip:${req.trip.id}`).emit("stops:changed", { tripId: req.trip.id });
     return res.json(updated);
   });
 
-  /** Scan recent chat messages for fuel/food/rest/medical stop suggestions. */
-  router.post("/trips/:id/stops/suggest", requireAuth, requireMember, async (req, res) => {
+  /** Scan recent chat messages for fuel/food/rest/medical stop suggestions (host only). */
+  router.post("/trips/:id/stops/suggest", requireAuth, requireHost, async (req, res) => {
+    if (req.trip.status === "ended") {
+      return res.status(410).json({ error: "Trip has already ended." });
+    }
     const messages = await store.listMessages(req.trip.id, 40);
     const existing = await store.listStops(req.trip.id, true);
     const existingNames = new Set(existing.map((s) => s.name.toLowerCase()));

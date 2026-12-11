@@ -1,6 +1,6 @@
 import { QRCodeSVG } from "qrcode.react";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { BottomSheet, type SheetSnap } from "@/components/BottomSheet";
 import { ChatPanel } from "@/components/ChatPanel";
 import {
@@ -16,7 +16,6 @@ import {
 import { ConvoyRail, type RailVehicle } from "@/components/ConvoyRail";
 import { Layout } from "@/components/Layout";
 import { NotificationBell } from "@/components/NotificationCenter";
-import { PttButton } from "@/components/PttButton";
 import { IncomingAlertBanner, QuickAlertsRow } from "@/components/QuickAlerts";
 import { SosButton, SosOverlay, SosPinnedBanner } from "@/components/SosControls";
 import { StopsPanel } from "@/components/StopsPanel";
@@ -81,7 +80,6 @@ import {
   toggleVoiceMuted,
   unlockVoice,
 } from "@/lib/voice";
-import { playVoiceClip, usePushToTalk, useVoiceBroadcast } from "@/lib/voice-ptt";
 import { useNotificationStore } from "@/store/notificationStore";
 import { useTripStore } from "@/store/tripStore";
 
@@ -140,9 +138,13 @@ export function LiveTripPage() {
 }
 
 function LiveTripGate({ uid }: { uid: string }) {
-  const restoring = useRestoreTrip(true);
+  const { tripId: paramTripId } = useParams();
+  const restoring = useRestoreTrip(true, paramTripId);
   const trip = useTrip((s) => s.trip);
-  const { members, loading: membersLoading } = useMembersState(trip?.id);
+  const effectiveTripId =
+    paramTripId && trip?.id === paramTripId ? trip.id : paramTripId ? undefined : trip?.id;
+  const { members, loading: membersLoading } = useMembersState(effectiveTripId ?? trip?.id);
+  const routes = useRoutes(trip?.id);
   const mine = members.find((m) => m.userId === uid);
   const isHost = trip?.hostId === uid;
 
@@ -150,7 +152,7 @@ function LiveTripGate({ uid }: { uid: string }) {
     return <LoadingScreen message="Reconnecting to convoy..." />;
   }
 
-  if (!trip?.id || (!mine && !isHost)) {
+  if (!trip?.id || (paramTripId && trip.id !== paramTripId) || (!mine && !isHost)) {
     return (
       <Layout title="Live Convoy" back="/">
         <Card className="p-6 text-center space-y-4">
@@ -172,6 +174,30 @@ function LiveTripGate({ uid }: { uid: string }) {
     );
   }
 
+  if (!isHost && mine && !mine.approved) {
+    return (
+      <Layout title="Waiting for Host" back="/">
+        <Card className="p-6 text-center space-y-4">
+          <Icon name="hourglass_top" className="text-[48px] text-primary mx-auto block" />
+          <h2 className="text-[22px] font-medium">Waiting for host approval</h2>
+          <p className="text-[14px] text-on-surface-muted">
+            The convoy host must approve your vehicle before you can access the live route and
+            drivers.
+          </p>
+          <div className="flex justify-center gap-3">
+            <Link to={`/lobby/${trip.id}`}>
+              <Button>Open Lobby</Button>
+            </Link>
+          </div>
+        </Card>
+      </Layout>
+    );
+  }
+
+  if (routes.length === 0) {
+    return <LoadingScreen message="Loading convoy route..." />;
+  }
+
   const meState = tripStore.get().me;
   const fallbackMe: Member = mine ?? {
     userId: uid,
@@ -189,12 +215,19 @@ function LiveTripGate({ uid }: { uid: string }) {
     approved: true,
   };
 
-  return <LiveTrip uid={uid} members={members.length ? members : [fallbackMe]} mine={fallbackMe} />;
+  return (
+    <LiveTrip
+      key={trip.id}
+      uid={uid}
+      members={members.length ? members : [fallbackMe]}
+      mine={fallbackMe}
+    />
+  );
 }
 
 function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine: Member }) {
-  const routes = useRoutes();
   const trip = useTrip((s) => s.trip)!;
+  const routes = useRoutes(trip.id);
   const navigate = useNavigate();
   const isHost = trip.hostId === uid;
   const baseRoute = routes[trip.routeIndex] ?? routes[0]!;
@@ -232,10 +265,9 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
   autoSpeakRef.current = autoSpeakMessages;
 
   const [menuOpen, setMenuOpen] = useState(false);
+  const [demoToolsOpen, setDemoToolsOpen] = useState(false);
+  const [layersOpen, setLayersOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
-  const [messageOpen, setMessageOpen] = useState(false);
-  const [quickMsg, setQuickMsg] = useState("");
-  const [quickMsgSending, setQuickMsgSending] = useState(false);
   const [routeSearchOpen, setRouteSearchOpen] = useState(false);
   const [avatarOpen, setAvatarOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
@@ -864,25 +896,6 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
     return () => clearTimeout(t);
   }, [incomingBanner]);
 
-  // PTT broadcast
-  const { broadcastClip } = useVoiceBroadcast({
-    tripId: trip.id,
-    userId: uid,
-    senderName: mine.displayName,
-    onReceiveClip: (clip) => {
-      setIncomingBanner({
-        sender: clip.senderName,
-        color: "v2",
-        text: "is talking...",
-      });
-      playVoiceClip(clip.audioBase64);
-    },
-  });
-
-  const ptt = usePushToTalk({
-    onSendClip: (b64, ms) => broadcastClip(b64, ms),
-  });
-
   const finishAndGoSummary = useCallback(() => {
     const durationMin = Math.max(1, Math.round((Date.now() - startTimeRef.current) / 60000));
     const summary = {
@@ -929,23 +942,6 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
       setReportOpen(false);
     } catch (e) {
       setToast(e instanceof Error ? e.message : "Alert rate limited");
-    }
-  };
-
-  const sendTypedMessage = async (text: string) => {
-    const clean = text.trim();
-    if (!clean || quickMsgSending) return;
-    unlockVoice();
-    setQuickMsgSending(true);
-    try {
-      await sendMessage(trip.id!, uid, "chat", clean);
-      setQuickMsg("");
-      setMessageOpen(false);
-      setToast("Message sent to all phones");
-    } catch (e) {
-      setToast(e instanceof Error ? e.message : "Could not send message");
-    } finally {
-      setQuickMsgSending(false);
     }
   };
 
@@ -1348,9 +1344,23 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
         />
       </div>
 
+      {/* Click-outside scrim for open HUD popovers */}
+      {(menuOpen || layersOpen || reportOpen || routeSearchOpen) && (
+        <div
+          aria-hidden="true"
+          onClick={() => {
+            setMenuOpen(false);
+            setLayersOpen(false);
+            setReportOpen(false);
+            setRouteSearchOpen(false);
+          }}
+          className="fixed inset-0 z-[34]"
+        />
+      )}
+
       {/* Top Google Maps Turn-by-Turn Maneuver Banner (#0B5D56) */}
-      <div className="fixed top-[max(env(safe-area-inset-top),12px)] inset-x-3 sm:inset-x-4 sm:[@media(orientation:landscape)_and_(max-height:560px)]:left-[336px] lg:left-[424px] z-[20] space-y-2 pointer-events-none">
-        <div className="pointer-events-auto rounded-[16px] bg-[#0B5D56] text-white shadow-2 px-3.5 py-3 flex items-center justify-between gap-3">
+      <div className="fixed top-[max(env(safe-area-inset-top),12px)] inset-x-3 sm:inset-x-4 sm:[@media(orientation:landscape)_and_(max-height:560px)]:left-[336px] lg:left-[424px] z-[35] space-y-2 pointer-events-none">
+        <div className="pointer-events-auto rounded-[16px] bg-[#0B5D56] text-white shadow-2 px-3.5 py-3 flex items-center justify-between gap-2.5">
           <div className="flex items-center gap-3 min-w-0">
             <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[12px] bg-white/10">
               <Icon name={navState?.icon ?? "navigation"} className="text-[32px] text-white" />
@@ -1391,34 +1401,32 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
             </div>
           </div>
 
-          <div className="relative flex items-center gap-1 shrink-0">
+          <div className="relative flex items-center gap-0.5 shrink-0">
             <NotificationBell variant="hud" />
             <button
               type="button"
-              aria-label="Share convoy QR code"
-              onClick={() => setInviteOpen(true)}
-              className="h-11 w-11 rounded-full flex items-center justify-center hover:bg-white/15 cursor-pointer"
-            >
-              <Icon name="qr_code_2" className="text-[22px] text-white" />
-            </button>
-            <button
-              type="button"
               aria-label="Trip options"
-              onClick={() => setMenuOpen((o) => !o)}
+              aria-expanded={menuOpen}
+              onClick={() => {
+                setLayersOpen(false);
+                setReportOpen(false);
+                setRouteSearchOpen(false);
+                setMenuOpen((o) => !o);
+              }}
               className="h-11 w-11 rounded-full flex items-center justify-center hover:bg-white/15 cursor-pointer"
             >
               <Icon name="more_vert" className="text-[22px] text-white" />
             </button>
 
             {menuOpen && (
-              <div className="absolute right-0 top-12 w-64 rounded-[12px] bg-surface text-on-surface shadow-3 border border-outline p-2 space-y-1 z-[40]">
+              <div className="absolute right-0 top-12 w-64 max-w-[calc(100vw-24px)] rounded-[14px] bg-surface text-on-surface shadow-3 border border-outline p-2 space-y-1 z-[50]">
                 <button
                   type="button"
                   onClick={() => {
                     setMenuOpen(false);
                     setAvatarOpen(true);
                   }}
-                  className="w-full flex items-center gap-2 px-3 py-2.5 rounded-[8px] text-[13px] hover:bg-surface-variant cursor-pointer"
+                  className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-[8px] text-[13px] hover:bg-surface-variant cursor-pointer"
                 >
                   <Icon name="directions_car" className="text-[18px] text-primary" />
                   <span>Change 3D driving avatar</span>
@@ -1427,73 +1435,102 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
                   type="button"
                   onClick={() => {
                     setMenuOpen(false);
+                    setInviteOpen(true);
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-[8px] text-[13px] hover:bg-surface-variant cursor-pointer"
+                >
+                  <Icon name="share" className="text-[18px] text-primary" />
+                  <span>Invite / Share QR code</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
                     setScanOpen(true);
                   }}
-                  className="w-full flex items-center gap-2 px-3 py-2.5 rounded-[8px] text-[13px] hover:bg-surface-variant cursor-pointer"
+                  className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-[8px] text-[13px] hover:bg-surface-variant cursor-pointer"
                 >
                   <Icon name="qr_code_scanner" className="text-[18px] text-primary" />
                   <span>Scan QR to join another</span>
                 </button>
                 <button
                   type="button"
-                  onClick={simulateWrongTurn}
-                  className="w-full flex items-center gap-2 px-3 py-2.5 rounded-[8px] text-[13px] hover:bg-surface-variant cursor-pointer"
-                >
-                  <Icon name="alt_route" className="text-[18px] text-drifting" />
-                  <span>Simulate wrong turn (reroute)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={toggleSimTraffic}
-                  className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-[8px] text-[13px] hover:bg-surface-variant cursor-pointer"
-                >
-                  <span className="flex items-center gap-2">
-                    <Icon name="traffic" className="text-[18px] text-separated" />
-                    <span>Simulate heavy traffic</span>
-                  </span>
-                  <span className="text-[11px] font-semibold text-primary">
-                    {simulatedJam ? "ON" : "OFF"}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode(mode === "demo" ? "gps" : "demo");
-                    setMenuOpen(false);
-                  }}
-                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-[8px] text-[13px] hover:bg-surface-variant cursor-pointer"
-                >
-                  <span>Location source</span>
-                  <span className="font-medium text-primary uppercase">{mode}</span>
-                </button>
-                {mode === "demo" && (
-                  <div className="px-3 py-2 space-y-1">
-                    <div className="flex justify-between text-[12px] text-on-surface-muted tabular-nums">
-                      <span>Demo speed</span>
-                      <span>{demoSpeedKmh} km/h</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={20}
-                      max={110}
-                      step={5}
-                      value={demoSpeedKmh}
-                      onChange={(e) => setDemoSpeedKmh(Number(e.target.value))}
-                      className="w-full accent-primary"
-                    />
-                  </div>
-                )}
-                <button
-                  type="button"
                   onClick={() => {
                     toggleTheme();
                     setMenuOpen(false);
                   }}
-                  className="w-full flex items-center gap-2 px-3 py-2.5 rounded-[8px] text-[13px] hover:bg-surface-variant cursor-pointer"
+                  className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-[8px] text-[13px] hover:bg-surface-variant cursor-pointer"
                 >
                   <Icon name="contrast" className="text-[18px] text-on-surface-muted" />
                   <span>Toggle light / dark</span>
                 </button>
+
+                <div className="border-t border-outline my-1" />
+                <button
+                  type="button"
+                  onClick={() => setDemoToolsOpen((o) => !o)}
+                  className="w-full flex items-center justify-between px-3 py-2 rounded-[8px] text-[12px] font-medium text-on-surface-muted hover:bg-surface-variant cursor-pointer"
+                >
+                  <span>Demo &amp; testing tools</span>
+                  <Icon
+                    name={demoToolsOpen ? "expand_less" : "expand_more"}
+                    className="text-[18px]"
+                  />
+                </button>
+                {demoToolsOpen && (
+                  <div className="space-y-1 rounded-[8px] bg-surface-dim/70 p-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode(mode === "demo" ? "gps" : "demo");
+                        setMenuOpen(false);
+                      }}
+                      className="w-full flex items-center justify-between px-2.5 py-2 rounded-[6px] text-[12px] hover:bg-surface-variant cursor-pointer"
+                    >
+                      <span>Location source</span>
+                      <span className="font-semibold text-primary uppercase">{mode}</span>
+                    </button>
+                    {mode === "demo" && (
+                      <div className="px-2.5 py-1.5 space-y-1">
+                        <div className="flex justify-between text-[11px] text-on-surface-muted tabular-nums">
+                          <span>Demo speed</span>
+                          <span>{demoSpeedKmh} km/h</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={20}
+                          max={110}
+                          step={5}
+                          value={demoSpeedKmh}
+                          onChange={(e) => setDemoSpeedKmh(Number(e.target.value))}
+                          className="w-full accent-primary"
+                        />
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={simulateWrongTurn}
+                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-[6px] text-[12px] hover:bg-surface-variant cursor-pointer"
+                    >
+                      <Icon name="alt_route" className="text-[16px] text-drifting" />
+                      <span>Simulate wrong turn</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={toggleSimTraffic}
+                      className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[6px] text-[12px] hover:bg-surface-variant cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Icon name="traffic" className="text-[16px] text-separated" />
+                        <span>Simulate traffic</span>
+                      </span>
+                      <span className="text-[11px] font-semibold text-primary">
+                        {simulatedJam ? "ON" : "OFF"}
+                      </span>
+                    </button>
+                  </div>
+                )}
+
                 <div className="border-t border-outline my-1" />
                 {isHost ? (
                   <>
@@ -1579,8 +1616,8 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
           )}
         </div>
 
-        {/* Live Convoy Friends Strip — shows every driver's name, vehicle, speed & gap on screen */}
-        {railVehicles.length > 0 && (
+        {/* Live Convoy Friends Strip — shown when multiple vehicles are in convoy */}
+        {railVehicles.length > 1 && (
           <div className="pointer-events-auto flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
             {railVehicles.map((rv) => {
               const mv = mapVehicles.find((v) => v.id === rv.userId);
@@ -1685,40 +1722,32 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
             </div>
           )}
 
-        {/* Google Maps Category Filters (Petrol, Food, Hotels, Toilets, Hospital, EV) */}
-        <div className="pointer-events-auto flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5">
-          {CATEGORIES.map((cat) => {
-            const active = activeCategory === cat.id;
-            return (
-              <button
-                key={cat.id}
-                type="button"
-                onClick={() => void handleCategoryFilter(cat.id)}
-                className={cn(
-                  "shrink-0 inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[12px] font-medium shadow-1 transition-colors cursor-pointer",
-                  active
-                    ? "bg-primary text-on-primary"
-                    : "bg-surface text-on-surface hover:bg-surface-variant",
-                )}
-              >
-                <Icon name={cat.icon} className={cn("text-[16px]", !active && "text-primary")} />
-                <span>{cat.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
         {/* Active Category POI Results Carousel (Petrol Pumps / Restaurants / Hospitals) */}
         {activeCategory && (
           <div className="pointer-events-auto space-y-1.5">
-            {poiLoading ? (
-              <div className="inline-flex items-center gap-2 rounded-full bg-surface px-3.5 py-2 text-[12px] text-on-surface shadow-2">
-                <Icon name="progress_activity" className="text-[16px] animate-spin text-primary" />
-                <span>
-                  Finding nearby {CATEGORIES.find((c) => c.id === activeCategory)?.label}...
-                </span>
-              </div>
-            ) : nearbyPois.length > 0 ? (
+            <div className="flex items-center justify-between gap-2">
+              {poiLoading ? (
+                <div className="inline-flex items-center gap-2 rounded-full bg-surface px-3.5 py-2 text-[12px] text-on-surface shadow-2">
+                  <Icon
+                    name="progress_activity"
+                    className="text-[16px] animate-spin text-primary"
+                  />
+                  <span>
+                    Finding nearby {CATEGORIES.find((c) => c.id === activeCategory)?.label}...
+                  </span>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void handleCategoryFilter(activeCategory)}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3 py-1 text-[11px] font-medium text-on-primary shadow-1 cursor-pointer"
+                >
+                  <span>{CATEGORIES.find((c) => c.id === activeCategory)?.label}</span>
+                  <Icon name="close" className="text-[14px]" />
+                </button>
+              )}
+            </div>
+            {!poiLoading && nearbyPois.length > 0 ? (
               <div className="flex items-stretch gap-2 overflow-x-auto no-scrollbar pb-1">
                 {nearbyPois.slice(0, 8).map((poi) => {
                   const isSelected = selectedPoi?.id === poi.id;
@@ -1816,6 +1845,33 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
                 <Icon name="close" className="text-[18px]" />
               </button>
             </div>
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+              {CATEGORIES.map((cat) => {
+                const active = activeCategory === cat.id;
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => {
+                      void handleCategoryFilter(cat.id);
+                      setRouteSearchOpen(false);
+                    }}
+                    className={cn(
+                      "shrink-0 inline-flex h-8 items-center gap-1 rounded-full px-3 text-[11px] font-medium transition-colors cursor-pointer",
+                      active
+                        ? "bg-primary text-on-primary"
+                        : "bg-surface-dim text-on-surface hover:bg-surface-variant",
+                    )}
+                  >
+                    <Icon
+                      name={cat.icon}
+                      className={cn("text-[15px]", !active && "text-primary")}
+                    />
+                    <span>{cat.label}</span>
+                  </button>
+                );
+              })}
+            </div>
             <form onSubmit={(e) => void handlePlaceSearchSubmit(e)} className="flex gap-1.5">
               <input
                 value={placeQuery}
@@ -1879,50 +1935,6 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
           </div>
         )}
 
-        {/* Quick Broadcast Message Drawer (type to display & auto-speak on all phones) */}
-        {messageOpen && (
-          <div className="pointer-events-auto rounded-[16px] bg-surface/95 backdrop-blur-md px-3.5 py-3 shadow-3 border border-outline space-y-2 animate-in fade-in slide-in-from-top-2 duration-150">
-            <div className="flex items-center justify-between">
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-primary">
-                <Icon name="campaign" className="text-[15px]" />
-                <span>Broadcast message (auto-speaks on all phones)</span>
-              </span>
-              <button
-                type="button"
-                aria-label="Close message composer"
-                onClick={() => setMessageOpen(false)}
-                className="h-6 w-6 rounded-full flex items-center justify-center hover:bg-surface-variant cursor-pointer"
-              >
-                <Icon name="close" className="text-[16px]" />
-              </button>
-            </div>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void sendTypedMessage(quickMsg);
-              }}
-              className="flex items-center gap-2"
-            >
-              <input
-                value={quickMsg}
-                onChange={(e) => setQuickMsg(e.target.value)}
-                placeholder="Type message for your convoy..."
-                autoFocus
-                className="flex-1 h-10 rounded-full bg-surface-dim border border-outline px-4 text-[13px] text-on-surface outline-none focus:border-primary"
-              />
-              <Button
-                type="submit"
-                disabled={!quickMsg.trim() || quickMsgSending}
-                loading={quickMsgSending}
-                className="h-10 px-4 text-[13px]"
-              >
-                <Icon name="send" className="text-[17px]" />
-                <span>Send</span>
-              </Button>
-            </form>
-          </div>
-        )}
-
         {/* Quick Alerts Drawer (opened from Report pill) */}
         {reportOpen && (
           <div className="pointer-events-auto rounded-[14px] bg-surface/95 backdrop-blur-sm px-3 py-2 shadow-2 border border-outline">
@@ -1960,16 +1972,16 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
         )}
       </div>
 
-      {/* Right-Edge Circular Floating Stack (Compass, Search, Mute, Traffic, 3D, Report, PTT) */}
+      {/* Right-Edge Compact Floating Stack (Compass, Search, Layers, Report) */}
       <div
         className={cn(
-          "fixed right-3 sm:right-4 z-[20] flex flex-col items-end gap-2 transition-all",
+          "fixed right-3 sm:right-4 flex flex-col items-end gap-2 transition-all",
+          layersOpen ? "z-[40]" : "z-[20]",
           snap === "peek"
             ? "bottom-28 sm:[@media(orientation:landscape)_and_(max-height:560px)]:bottom-6 lg:bottom-8"
             : "hidden sm:[@media(orientation:landscape)_and_(max-height:560px)]:flex lg:flex lg:bottom-8 sm:[@media(orientation:landscape)_and_(max-height:560px)]:bottom-6",
         )}
       >
-        {/* Right-edge stack top: Compass / Overview, Search along route, Voice Mute, 3D Quality */}
         <button
           type="button"
           aria-label={
@@ -1979,7 +1991,7 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
             unlockVoice();
             setCamera((c) => (c === "follow" ? "overview" : "follow"));
           }}
-          className="flex h-12 w-12 items-center justify-center rounded-full bg-surface/95 text-on-surface border border-outline/70 shadow-2 hover:bg-surface-variant cursor-pointer"
+          className="flex h-11 w-11 items-center justify-center rounded-full bg-surface/95 text-on-surface border border-outline/70 shadow-2 hover:bg-surface-variant cursor-pointer"
           title={camera === "follow" ? "Route overview" : "Re-centre"}
         >
           <span
@@ -1993,101 +2005,117 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
           >
             <Icon
               name={camera === "follow" ? "explore" : "my_location"}
-              className={cn("text-[22px]", camera === "follow" ? "text-[#D93025]" : "text-primary")}
+              className={cn("text-[21px]", camera === "follow" ? "text-[#D93025]" : "text-primary")}
             />
           </span>
         </button>
 
         <button
           type="button"
-          aria-label="Broadcast typed message to convoy"
+          aria-label="Search stops along route"
           onClick={() => {
+            setMenuOpen(false);
+            setLayersOpen(false);
             setReportOpen(false);
-            setMessageOpen((o) => !o);
+            setRouteSearchOpen((o) => !o);
           }}
           className={cn(
-            "flex h-12 w-12 items-center justify-center rounded-full shadow-2 border cursor-pointer transition-colors",
-            messageOpen
+            "flex h-11 w-11 items-center justify-center rounded-full shadow-2 border cursor-pointer transition-colors",
+            routeSearchOpen
               ? "bg-primary text-on-primary border-primary"
               : "bg-surface/95 text-on-surface border-outline/70 hover:bg-surface-variant",
           )}
-          title="Type message to convoy"
         >
-          <Icon name="chat" className="text-[21px]" />
+          <Icon name="search" className="text-[21px]" />
         </button>
 
-        <button
-          type="button"
-          aria-label="Search stops along route"
-          onClick={() => setRouteSearchOpen((o) => !o)}
-          className="flex h-12 w-12 items-center justify-center rounded-full bg-black/80 text-white shadow-2 hover:bg-black cursor-pointer"
-        >
-          <Icon name="search" className="text-[22px]" />
-        </button>
-
-        <button
-          type="button"
-          aria-label={voiceMuted ? "Unmute voice guidance" : "Mute voice guidance"}
-          onClick={handleToggleVoice}
-          className="flex h-12 w-12 items-center justify-center rounded-full bg-black/80 text-white shadow-2 hover:bg-black cursor-pointer"
-        >
-          <Icon
-            name={voiceMuted ? "volume_off" : "volume_up"}
-            className={cn("text-[22px]", voiceMuted && "text-[#F28B82]")}
-          />
-        </button>
-
-        <button
-          type="button"
-          aria-label="Toggle traffic road coloring"
-          onClick={cycleTrafficMode}
-          className="flex h-12 w-12 items-center justify-center rounded-full bg-black/80 text-white shadow-2 hover:bg-black cursor-pointer"
-        >
-          <Icon
-            name="traffic"
+        <div className="relative">
+          <button
+            type="button"
+            aria-label="Map layers and sound settings"
+            aria-expanded={layersOpen}
+            onClick={() => {
+              setMenuOpen(false);
+              setReportOpen(false);
+              setRouteSearchOpen(false);
+              setLayersOpen((o) => !o);
+            }}
             className={cn(
-              "text-[22px]",
-              trafficMode === "full"
-                ? "text-[#81C995]"
-                : trafficMode === "incidents"
-                  ? "text-[#FDD663]"
-                  : "text-white/60",
+              "flex h-11 w-11 items-center justify-center rounded-full shadow-2 border cursor-pointer transition-colors",
+              layersOpen
+                ? "bg-primary text-on-primary border-primary"
+                : "bg-surface/95 text-on-surface border-outline/70 hover:bg-surface-variant",
             )}
-          />
-        </button>
+          >
+            <Icon name="layers" className="text-[21px]" />
+          </button>
 
-        <button
-          type="button"
-          aria-label="Toggle 3D vehicles quality"
-          onClick={cycleQuality}
-          className="flex h-12 w-12 items-center justify-center rounded-full bg-black/80 text-white shadow-2 hover:bg-black cursor-pointer"
-        >
-          <Icon
-            name={qualityPref === "off" ? "layers" : "view_in_ar"}
-            className={cn("text-[22px]", qualityPref === "on" && "text-[#8AB4F8]")}
-          />
-        </button>
+          {layersOpen && (
+            <div className="absolute right-13 bottom-0 w-56 rounded-[14px] bg-surface text-on-surface shadow-3 border border-outline p-2 space-y-1">
+              <button
+                type="button"
+                onClick={cycleTrafficMode}
+                className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-[8px] text-[13px] hover:bg-surface-variant cursor-pointer"
+              >
+                <span className="flex items-center gap-2">
+                  <Icon name="traffic" className="text-[18px] text-formation" />
+                  <span>Traffic</span>
+                </span>
+                <span className="text-[11px] font-semibold uppercase text-primary">
+                  {trafficMode}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={cycleQuality}
+                className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-[8px] text-[13px] hover:bg-surface-variant cursor-pointer"
+              >
+                <span className="flex items-center gap-2">
+                  <Icon name="view_in_ar" className="text-[18px] text-primary" />
+                  <span>3D vehicles</span>
+                </span>
+                <span className="text-[11px] font-semibold uppercase text-primary">
+                  {qualityPref}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleVoice}
+                className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-[8px] text-[13px] hover:bg-surface-variant cursor-pointer"
+              >
+                <span className="flex items-center gap-2">
+                  <Icon
+                    name={voiceMuted ? "volume_off" : "volume_up"}
+                    className={cn("text-[18px]", voiceMuted ? "text-[#D93025]" : "text-primary")}
+                  />
+                  <span>Voice guidance</span>
+                </span>
+                <span className="text-[11px] font-semibold uppercase text-primary">
+                  {voiceMuted ? "Muted" : "On"}
+                </span>
+              </button>
+            </div>
+          )}
+        </div>
 
-        {/* Report pill + PTT Push-To-Talk */}
+        {/* Report pill */}
         <button
           type="button"
           aria-label="Report road hazard or convoy alert"
-          onClick={() => setReportOpen((o) => !o)}
-          className="flex h-12 items-center gap-1.5 rounded-full bg-surface text-on-surface px-4 shadow-2 border border-outline hover:bg-surface-variant cursor-pointer"
+          onClick={() => {
+            setMenuOpen(false);
+            setLayersOpen(false);
+            setRouteSearchOpen(false);
+            setReportOpen((o) => !o);
+          }}
+          className="flex h-11 items-center gap-1.5 rounded-full bg-surface text-on-surface px-3.5 shadow-2 border border-outline hover:bg-surface-variant cursor-pointer"
         >
-          <Icon name="add_alert" className="text-[20px] text-primary" />
-          <span className="text-[13px] font-medium">Report</span>
+          <Icon name="add_alert" className="text-[19px] text-primary" />
+          <span className="text-[12px] font-medium">Report</span>
         </button>
-
-        <PttButton
-          isRecording={ptt.isRecording}
-          seconds={ptt.recordingSeconds}
-          onStart={() => void ptt.startTalking()}
-          onStop={() => ptt.stopTalking()}
-        />
       </div>
 
-      {/* Bottom-Left Google Maps Stack: Re-centre Pill + Live Speedometer + SOS */}
+      {/* Bottom-Left Google Maps Stack: Conditional Re-centre Pill + Live Speedometer + SOS */}
       <div
         className={cn(
           "fixed left-3 sm:left-4 sm:[@media(orientation:landscape)_and_(max-height:560px)]:left-[336px] lg:left-[424px] z-[20] flex flex-col items-start gap-2.5 transition-all",
@@ -2096,28 +2124,22 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
             : "hidden sm:[@media(orientation:landscape)_and_(max-height:560px)]:flex lg:flex lg:bottom-10 sm:[@media(orientation:landscape)_and_(max-height:560px)]:bottom-8",
         )}
       >
-        <button
-          type="button"
-          aria-label="Re-centre map to my vehicle"
-          onClick={() => {
-            unlockVoice();
-            setFocusTarget(null);
-            setCamera("follow");
-            setRecenterKey((k) => k + 1);
-          }}
-          className={cn(
-            "inline-flex h-11 items-center gap-1.5 rounded-full border px-4 text-[13px] font-semibold shadow-2 active:scale-[0.98] cursor-pointer transition-all",
-            camera !== "follow"
-              ? "bg-surface text-primary border-primary/50 ring-2 ring-primary/25 shadow-3 hover:bg-surface-variant"
-              : "bg-surface/95 text-on-surface border-outline/70 hover:bg-surface-variant",
-          )}
-        >
-          <Icon
-            name={camera !== "follow" ? "my_location" : "navigation"}
-            className={cn("text-[19px]", camera !== "follow" ? "text-primary" : "text-primary")}
-          />
-          <span>Re-centre</span>
-        </button>
+        {camera !== "follow" && (
+          <button
+            type="button"
+            aria-label="Re-centre map to my vehicle"
+            onClick={() => {
+              unlockVoice();
+              setFocusTarget(null);
+              setCamera("follow");
+              setRecenterKey((k) => k + 1);
+            }}
+            className="inline-flex h-11 items-center gap-1.5 rounded-full border border-primary/50 bg-surface px-4 text-[13px] font-semibold text-primary ring-2 ring-primary/25 shadow-3 hover:bg-surface-variant active:scale-[0.98] cursor-pointer transition-all"
+          >
+            <Icon name="my_location" className="text-[19px] text-primary" />
+            <span>Re-centre</span>
+          </button>
+        )}
 
         <div className="flex items-center gap-2">
           <div
@@ -2186,16 +2208,6 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
 
               <button
                 type="button"
-                aria-label="Change driving avatar"
-                onClick={() => setAvatarOpen(true)}
-                className="flex h-12 px-3 shrink-0 items-center gap-1.5 rounded-full bg-surface-dim hover:bg-surface-variant text-[12px] font-medium text-on-surface cursor-pointer"
-              >
-                <Icon name="directions_car" className="text-[18px] text-primary" />
-                <span className="hidden sm:inline">Avatar</span>
-              </button>
-
-              <button
-                type="button"
                 aria-label={snap === "peek" ? "Expand convoy panel" : "Collapse convoy panel"}
                 onClick={() => setSnap(snap === "peek" ? "half" : "peek")}
                 className="lg:hidden sm:[@media(orientation:landscape)_and_(max-height:560px)]:hidden flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-surface-dim text-on-surface hover:bg-surface-variant cursor-pointer"
@@ -2244,6 +2256,24 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
       >
         {tab === "convoy" && (
           <div className="space-y-4">
+            <div className="flex items-center gap-2">
+              <Button
+                variant="tonal"
+                className="flex-1 h-10 text-[12px]"
+                onClick={() => setAvatarOpen(true)}
+              >
+                <Icon name="directions_car" className="text-[17px]" />
+                <span>Change 3D avatar</span>
+              </Button>
+              <Button
+                variant="outlined"
+                className="flex-1 h-10 text-[12px]"
+                onClick={() => setInviteOpen(true)}
+              >
+                <Icon name="qr_code_2" className="text-[17px]" />
+                <span>Invite QR</span>
+              </Button>
+            </div>
             {isHost && pendingMembers.length > 0 && (
               <div className="rounded-[12px] border border-drifting/50 bg-drifting/10 p-3 space-y-2">
                 <div className="text-[12px] font-medium text-drifting">

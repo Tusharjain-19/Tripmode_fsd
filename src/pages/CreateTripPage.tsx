@@ -331,7 +331,7 @@ function CreateInner({ session }: { session: Session }) {
 
       const id = await createTripRemote(cfg, finalRoutes, session.user.id, tripStore.get().me);
       setStoreTrip({ ...cfg, id, hostId: session.user.id }, "lobby");
-      navigate("/lobby");
+      navigate(`/lobby/${id}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not create convoy.");
     } finally {
