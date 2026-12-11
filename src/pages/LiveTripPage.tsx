@@ -24,6 +24,7 @@ import {
   Button,
   Card,
   Icon,
+  LoadingScreen,
   Modal,
   RequireAuth,
   Toast,
@@ -61,6 +62,7 @@ import {
   setMemberApproval,
   suggestStopsRemote,
   useMembers,
+  useMembersState,
   useMessages,
   usePositions,
   usePublishPosition,
@@ -138,11 +140,15 @@ export function LiveTripPage() {
 }
 
 function LiveTripGate({ uid }: { uid: string }) {
-  useRestoreTrip(true);
+  const restoring = useRestoreTrip(true);
   const trip = useTrip((s) => s.trip);
-  const members = useMembers(trip?.id);
+  const { members, loading: membersLoading } = useMembersState(trip?.id);
   const mine = members.find((m) => m.userId === uid);
   const isHost = trip?.hostId === uid;
+
+  if (restoring || (Boolean(trip?.id) && !isHost && membersLoading && !mine)) {
+    return <LoadingScreen message="Reconnecting to convoy..." />;
+  }
 
   if (!trip?.id || (!mine && !isHost)) {
     return (

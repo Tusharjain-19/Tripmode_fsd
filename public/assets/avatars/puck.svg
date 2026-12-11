@@ -1,11 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
   <defs>
     <radialGradient id="halo" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="#1A73E8" stop-opacity="0.2"/>
-      <stop offset="100%" stop-color="#1A73E8" stop-opacity="0.06"/>
+      <stop offset="0%" stop-color="#1A73E8" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#1A73E8" stop-opacity="0.04"/>
     </radialGradient>
   </defs>
   <circle cx="60" cy="60" r="46" fill="url(#halo)" stroke="#FFFFFF" stroke-width="4"/>
-  <path d="M60 24L88 80L60 68V24Z" fill="#1765CC"/>
-  <path d="M60 24L32 80L60 68V24Z" fill="#1A73E8"/>
+  <path d="M60 22L88 82L60 68V22Z" fill="#1765CC"/>
+  <path d="M60 22L32 82L60 68V22Z" fill="#1A73E8"/>
 </svg>

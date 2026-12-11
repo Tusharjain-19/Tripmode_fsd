@@ -4,7 +4,7 @@ import * as maplibregl from "maplibre-gl";
 import { setWorkerUrl, type GeoJSONSource, type Map as MLMap, type Marker } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { useEffect, useRef, useState } from "react";
+import { Component, useEffect, useRef, useState, type ReactNode } from "react";
 import type { AvatarId } from "@/lib/avatars";
 import type { LngLat } from "@/lib/geo";
 import type { TrafficFeature } from "@/lib/traffic";
@@ -101,45 +101,83 @@ function isLowEndDevice(): boolean {
   return cores <= 4 && mem <= 4;
 }
 
+let cachedHasWebGL2: boolean | null = null;
 function hasWebGL2(): boolean {
+  if (cachedHasWebGL2 !== null) return cachedHasWebGL2;
   if (typeof document === "undefined") return false;
   try {
     const c = document.createElement("canvas");
-    return Boolean(c.getContext("webgl2"));
+    const gl = c.getContext("webgl2");
+    cachedHasWebGL2 = Boolean(gl);
+    gl?.getExtension("WEBGL_lose_context")?.loseContext();
+    return cachedHasWebGL2;
   } catch {
+    cachedHasWebGL2 = false;
     return false;
   }
 }
 
-export function ConvoyMap({
-  mode = "preview",
-  route,
-  agreedRoute = [],
-  trafficFeatures = [],
-  alternatives = [],
-  alternativeCallouts = [],
-  onSelectAlternative,
-  vehicles = [],
-  stops = [],
-  waypoints = [],
-  previewPins = [],
-  pickMode = false,
-  onMapPick,
-  pois = [],
-  onSelectPoi,
-  sosMarker = null,
-  focusTarget = null,
-  routeFitTrigger = 0,
-  recenterTrigger = 0,
-  camera = "overview",
-  onCameraChange,
-  meId,
-  interactive = true,
-  showRecenter = true,
-  qualityPref = "auto",
-  onQualityDowngrade,
-  className,
-}: {
+type MapErrorBoundaryProps = {
+  children: (force2D: boolean) => ReactNode;
+  className?: string | undefined;
+};
+
+type MapErrorBoundaryState = {
+  hasError: boolean;
+  force2D: boolean;
+  retryKey: number;
+};
+
+class MapErrorBoundary extends Component<MapErrorBoundaryProps, MapErrorBoundaryState> {
+  override state: MapErrorBoundaryState = { hasError: false, force2D: false, retryKey: 0 };
+
+  static getDerivedStateFromError(): Partial<MapErrorBoundaryState> {
+    return { hasError: true };
+  }
+
+  override render() {
+    if (this.state.hasError) {
+      return (
+        <div
+          className={cn(
+            "relative w-full h-full flex flex-col items-center justify-center bg-surface-variant p-6 text-center text-on-surface",
+            this.props.className,
+          )}
+        >
+          <div className="max-w-xs space-y-3 rounded-[16px] bg-surface p-5 shadow-2 border border-outline">
+            <Icon name="map" className="text-[36px] text-primary mx-auto block" />
+            <p className="text-[15px] font-medium">Map display interrupted</p>
+            <p className="text-[12px] text-on-surface-muted">
+              Graphics memory was reset on this device. Switch to lightweight 2D mode to keep
+              navigating.
+            </p>
+            <button
+              type="button"
+              onClick={() =>
+                this.setState((prev) => ({
+                  hasError: false,
+                  force2D: true,
+                  retryKey: prev.retryKey + 1,
+                }))
+              }
+              className="h-10 w-full rounded-full bg-primary text-on-primary text-[13px] font-medium hover:bg-primary-hover cursor-pointer"
+            >
+              Restore Map (2D)
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div key={this.state.retryKey} className="w-full h-full">
+        {this.props.children(this.state.force2D)}
+      </div>
+    );
+  }
+}
+
+export type ConvoyMapProps = {
   mode?: "preview" | "live";
   route: LngLat[];
   agreedRoute?: LngLat[];
@@ -167,7 +205,46 @@ export function ConvoyMap({
   qualityPref?: QualityPref;
   onQualityDowngrade?: () => void;
   className?: string;
-}) {
+};
+
+export function ConvoyMap(props: ConvoyMapProps) {
+  return (
+    <MapErrorBoundary className={props.className}>
+      {(force2D) => <ConvoyMapInner {...props} force2D={force2D} />}
+    </MapErrorBoundary>
+  );
+}
+
+function ConvoyMapInner({
+  mode = "preview",
+  route,
+  agreedRoute = [],
+  trafficFeatures = [],
+  alternatives = [],
+  alternativeCallouts = [],
+  onSelectAlternative,
+  vehicles = [],
+  stops = [],
+  waypoints = [],
+  previewPins = [],
+  pickMode = false,
+  onMapPick,
+  pois = [],
+  onSelectPoi,
+  sosMarker = null,
+  focusTarget = null,
+  routeFitTrigger = 0,
+  recenterTrigger = 0,
+  camera = "overview",
+  onCameraChange,
+  meId,
+  interactive = true,
+  showRecenter = true,
+  qualityPref = "auto",
+  onQualityDowngrade,
+  className,
+  force2D = false,
+}: ConvoyMapProps & { force2D?: boolean }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MLMap | null>(null);
   const styleReadyRef = useRef(false);
@@ -187,6 +264,18 @@ export function ConvoyMap({
     preview: [],
   });
   const [fpsLow, setFpsLow] = useState(false);
+  const [contextLost, setContextLost] = useState(false);
+  const altClickBoundRef = useRef(false);
+  const lastCameraSyncRef = useRef<{
+    camera: CameraMode;
+    lng: number;
+    lat: number;
+    bearing: number;
+    zoom: number;
+    recenter: number;
+    routeLen: number;
+    previewLen: number;
+  } | null>(null);
 
   const pickRef = useRef({ pickMode, onMapPick });
   pickRef.current = { pickMode, onMapPick };
@@ -203,13 +292,23 @@ export function ConvoyMap({
   const shouldUse3D =
     mode === "live" &&
     qualityPref !== "off" &&
+    !force2D &&
     !fpsLow &&
+    !contextLost &&
     hasWebGL2() &&
     (qualityPref === "on" || !isLowEndDevice());
 
   const syncRouteLayers = () => {
     const m = mapRef.current;
     if (!m || !styleReadyRef.current) return;
+
+    let styleObj: ReturnType<MLMap["getStyle"]> | undefined;
+    try {
+      styleObj = m.getStyle();
+    } catch {
+      return;
+    }
+    if (!styleObj) return;
 
     const {
       route: curRoute,
@@ -218,154 +317,172 @@ export function ConvoyMap({
       alternatives: curAlts,
     } = dataRef.current;
 
-    for (const layer of m.getStyle()?.layers ?? []) {
-      if (layer.type === "fill-extrusion") {
-        try {
-          m.setLayoutProperty(layer.id, "visibility", "none");
-        } catch {
-          // ignore
-        }
-      } else if (layer.id.includes("poi")) {
-        try {
-          m.setLayerZoomRange(layer.id, 14, 24);
-        } catch {
-          // ignore
+    try {
+      for (const layer of styleObj.layers ?? []) {
+        if (layer.type === "fill-extrusion") {
+          try {
+            m.setLayoutProperty(layer.id, "visibility", "none");
+          } catch {
+            // ignore
+          }
+        } else if (layer.id.includes("poi")) {
+          try {
+            m.setLayerZoomRange(layer.id, 14, 24);
+          } catch {
+            // ignore
+          }
         }
       }
-    }
 
-    // Keep map tiles crisp flat 2D (no 3D extruded buildings); only cars & bikes render in 3D.
+      // Keep map tiles crisp flat 2D (no 3D extruded buildings); only cars & bikes render in 3D.
 
-    if (!m.getSource("agreed-route")) {
-      m.addSource("agreed-route", {
-        type: "geojson",
-        data: { type: "FeatureCollection", features: [] },
-      });
-      m.addLayer({
-        id: "agreed-route-line",
-        type: "line",
-        source: "agreed-route",
-        paint: {
-          "line-color": "#9AA0A6",
-          "line-width": 4,
-          "line-dasharray": [2, 2],
-          "line-opacity": 0.55,
-        },
-      });
-    }
+      if (!m.getSource("agreed-route")) {
+        m.addSource("agreed-route", {
+          type: "geojson",
+          data: { type: "FeatureCollection", features: [] },
+        });
+      }
+      if (!m.getLayer("agreed-route-line")) {
+        m.addLayer({
+          id: "agreed-route-line",
+          type: "line",
+          source: "agreed-route",
+          paint: {
+            "line-color": "#9AA0A6",
+            "line-width": 4,
+            "line-dasharray": [2, 2],
+            "line-opacity": 0.55,
+          },
+        });
+      }
 
-    if (!m.getSource("alt-routes")) {
-      m.addSource("alt-routes", {
-        type: "geojson",
-        data: { type: "FeatureCollection", features: [] },
-      });
-      m.addLayer({
-        id: "alt-routes-casing",
-        type: "line",
-        source: "alt-routes",
-        layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": "#9AA0A6", "line-width": 9 },
-      });
-      m.addLayer({
-        id: "alt-routes-line",
-        type: "line",
-        source: "alt-routes",
-        layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": "#BDC1C6", "line-width": 6 },
-      });
+      if (!m.getSource("alt-routes")) {
+        m.addSource("alt-routes", {
+          type: "geojson",
+          data: { type: "FeatureCollection", features: [] },
+        });
+      }
+      if (!m.getLayer("alt-routes-casing")) {
+        m.addLayer({
+          id: "alt-routes-casing",
+          type: "line",
+          source: "alt-routes",
+          layout: { "line-cap": "round", "line-join": "round" },
+          paint: { "line-color": "#9AA0A6", "line-width": 9 },
+        });
+      }
+      if (!m.getLayer("alt-routes-line")) {
+        m.addLayer({
+          id: "alt-routes-line",
+          type: "line",
+          source: "alt-routes",
+          layout: { "line-cap": "round", "line-join": "round" },
+          paint: { "line-color": "#BDC1C6", "line-width": 6 },
+        });
+      }
+      if (!altClickBoundRef.current) {
+        altClickBoundRef.current = true;
+        m.on("click", "alt-routes-line", (e) => {
+          const idx = e.features?.[0]?.properties?.["idx"];
+          if (typeof idx === "number") dataRef.current.onSelectAlternative?.(idx);
+        });
+      }
 
-      m.on("click", "alt-routes-line", (e) => {
-        const idx = e.features?.[0]?.properties?.["idx"];
-        if (typeof idx === "number") dataRef.current.onSelectAlternative?.(idx);
-      });
-    }
+      if (!m.getSource("main-route")) {
+        m.addSource("main-route", {
+          type: "geojson",
+          data: { type: "FeatureCollection", features: [] },
+        });
+      }
+      if (!m.getLayer("main-route-casing")) {
+        m.addLayer({
+          id: "main-route-casing",
+          type: "line",
+          source: "main-route",
+          layout: { "line-cap": "round", "line-join": "round" },
+          paint: { "line-color": "#1557B0", "line-width": 9 },
+        });
+      }
+      if (!m.getLayer("main-route-line")) {
+        m.addLayer({
+          id: "main-route-line",
+          type: "line",
+          source: "main-route",
+          layout: { "line-cap": "round", "line-join": "round" },
+          paint: { "line-color": "#1A73E8", "line-width": 6 },
+        });
+      }
 
-    if (!m.getSource("main-route")) {
-      m.addSource("main-route", {
-        type: "geojson",
-        data: { type: "FeatureCollection", features: [] },
-      });
-      m.addLayer({
-        id: "main-route-casing",
-        type: "line",
-        source: "main-route",
-        layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": "#1557B0", "line-width": 9 },
-      });
-      m.addLayer({
-        id: "main-route-line",
-        type: "line",
-        source: "main-route",
-        layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": "#1A73E8", "line-width": 6 },
-      });
-    }
+      if (!m.getSource("route-traffic")) {
+        m.addSource("route-traffic", {
+          type: "geojson",
+          data: { type: "FeatureCollection", features: [] },
+        });
+      }
+      if (!m.getLayer("route-traffic-line")) {
+        m.addLayer({
+          id: "route-traffic-line",
+          type: "line",
+          source: "route-traffic",
+          layout: { "line-cap": "round", "line-join": "round" },
+          paint: { "line-color": ["get", "color"], "line-width": 6 },
+        });
+      }
 
-    if (!m.getSource("route-traffic")) {
-      m.addSource("route-traffic", {
-        type: "geojson",
-        data: { type: "FeatureCollection", features: [] },
-      });
-      m.addLayer({
-        id: "route-traffic-line",
-        type: "line",
-        source: "route-traffic",
-        layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": ["get", "color"], "line-width": 6 },
-      });
-    }
+      const agreedSrc = m.getSource("agreed-route") as GeoJSONSource | undefined;
+      if (agreedSrc) {
+        agreedSrc.setData(
+          curAgreed.length >= 2
+            ? {
+                type: "Feature",
+                properties: {},
+                geometry: { type: "LineString", coordinates: curAgreed },
+              }
+            : { type: "FeatureCollection", features: [] },
+        );
+      }
 
-    const agreedSrc = m.getSource("agreed-route") as GeoJSONSource | undefined;
-    if (agreedSrc) {
-      agreedSrc.setData(
-        curAgreed.length >= 2
-          ? {
-              type: "Feature",
-              properties: {},
-              geometry: { type: "LineString", coordinates: curAgreed },
-            }
-          : { type: "FeatureCollection", features: [] },
-      );
-    }
+      const altSrc = m.getSource("alt-routes") as GeoJSONSource | undefined;
+      if (altSrc) {
+        altSrc.setData({
+          type: "FeatureCollection",
+          features: curAlts
+            .map((item, idx) =>
+              Array.isArray(item)
+                ? { index: idx, coords: item }
+                : { index: item.index, coords: item.coords },
+            )
+            .filter((item) => item.coords.length >= 2)
+            .map((item) => ({
+              type: "Feature" as const,
+              properties: { idx: item.index },
+              geometry: { type: "LineString" as const, coordinates: item.coords },
+            })),
+        });
+      }
 
-    const altSrc = m.getSource("alt-routes") as GeoJSONSource | undefined;
-    if (altSrc) {
-      altSrc.setData({
-        type: "FeatureCollection",
-        features: curAlts
-          .map((item, idx) =>
-            Array.isArray(item)
-              ? { index: idx, coords: item }
-              : { index: item.index, coords: item.coords },
-          )
-          .filter((item) => item.coords.length >= 2)
-          .map((item) => ({
-            type: "Feature" as const,
-            properties: { idx: item.index },
-            geometry: { type: "LineString" as const, coordinates: item.coords },
-          })),
-      });
-    }
+      const mainSrc = m.getSource("main-route") as GeoJSONSource | undefined;
+      if (mainSrc) {
+        mainSrc.setData(
+          curRoute.length >= 2
+            ? {
+                type: "Feature",
+                properties: {},
+                geometry: { type: "LineString", coordinates: curRoute },
+              }
+            : { type: "FeatureCollection", features: [] },
+        );
+      }
 
-    const mainSrc = m.getSource("main-route") as GeoJSONSource | undefined;
-    if (mainSrc) {
-      mainSrc.setData(
-        curRoute.length >= 2
-          ? {
-              type: "Feature",
-              properties: {},
-              geometry: { type: "LineString", coordinates: curRoute },
-            }
-          : { type: "FeatureCollection", features: [] },
-      );
-    }
-
-    const trafficSrc = m.getSource("route-traffic") as GeoJSONSource | undefined;
-    if (trafficSrc) {
-      trafficSrc.setData({
-        type: "FeatureCollection",
-        features: curTraffic,
-      });
+      const trafficSrc = m.getSource("route-traffic") as GeoJSONSource | undefined;
+      if (trafficSrc) {
+        trafficSrc.setData({
+          type: "FeatureCollection",
+          features: curTraffic,
+        });
+      }
+    } catch {
+      // Ignore transient MapLibre style/GL state errors during style reload or context recovery
     }
   };
 
@@ -430,15 +547,51 @@ export function ConvoyMap({
     m.on("click", (e) => {
       if (pickRef.current.pickMode) {
         pickRef.current.onMapPick?.([e.lngLat.lng, e.lngLat.lat]);
+        return;
       }
+      layer3dRef.current?.handleMapClick(e.point);
     });
 
+    m.on("mousemove", (e) => {
+      if (pickRef.current.pickMode) return;
+      const hit = layer3dRef.current?.hitTest(e.point) ?? false;
+      m.getCanvas().style.cursor = hit ? "pointer" : "";
+    });
+
+    let lastDark = useDark;
     const observer = new MutationObserver(() => {
       const darkNow = document.documentElement.classList.contains("dark");
+      if (darkNow === lastDark) return;
+      lastDark = darkNow;
       styleReadyRef.current = false;
-      m.setStyle(darkNow ? DARK_STYLE : LIGHT_STYLE);
+      try {
+        m.setStyle(darkNow ? DARK_STYLE : LIGHT_STYLE);
+      } catch {
+        // ignore if map is disposing
+      }
     });
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+
+    const canvas = m.getCanvas();
+    const onContextLost = (ev: Event) => {
+      ev.preventDefault();
+      styleReadyRef.current = false;
+      layer3dRef.current = null;
+      setContextLost(true);
+      onQualityDowngrade?.();
+    };
+    const onContextRestored = () => {
+      try {
+        if (m.isStyleLoaded()) {
+          styleReadyRef.current = true;
+          syncRouteLayers();
+        }
+      } catch {
+        // ignore
+      }
+    };
+    canvas.addEventListener("webglcontextlost", onContextLost);
+    canvas.addEventListener("webglcontextrestored", onContextRestored);
 
     mapRef.current = m;
     const stopMarkers = stopMarkersRef.current;
@@ -446,6 +599,8 @@ export function ConvoyMap({
     const endpoints = endpointMarkersRef.current;
 
     return () => {
+      canvas.removeEventListener("webglcontextlost", onContextLost);
+      canvas.removeEventListener("webglcontextrestored", onContextRestored);
       ro?.disconnect();
       observer.disconnect();
       layer2dRef.current?.dispose();
@@ -470,7 +625,11 @@ export function ConvoyMap({
       endpoints.dest?.remove();
       endpoints.waypoints.forEach((w) => w.remove());
       endpoints.preview.forEach((p) => p.remove());
-      m.remove();
+      try {
+        m.remove();
+      } catch {
+        // ignore WebGL teardown errors if context was already lost
+      }
       mapRef.current = null;
       styleReadyRef.current = false;
     };
@@ -508,6 +667,7 @@ export function ConvoyMap({
   useEffect(() => {
     const m = mapRef.current;
     if (!m) return;
+    let cancelled = false;
 
     const mapped: VehicleState3D[] = vehicles.map((v) => ({
       id: v.id,
@@ -528,36 +688,51 @@ export function ConvoyMap({
     }));
 
     const use3dNow = shouldUse3D && (mode === "live" || m.getZoom() >= 13);
+    const followNow = mode === "live" && camera === "follow";
 
     if (use3dNow) {
       layer2dRef.current?.dispose();
       layer2dRef.current = null;
       if (!layer3dRef.current) {
         void import("./map/VehicleLayer3D").then(({ VehicleLayer3D }) => {
-          if (!mapRef.current) return;
+          if (cancelled || !mapRef.current) return;
           const layer = new VehicleLayer3D();
           layer3dRef.current = layer;
           const add = () => {
-            if (!mapRef.current?.getLayer("vehicles-3d")) {
-              mapRef.current?.addLayer(layer);
+            if (cancelled || !mapRef.current) return;
+            try {
+              if (!mapRef.current.getLayer("vehicles-3d")) {
+                mapRef.current.addLayer(layer);
+              }
+              layer.syncAll(mapped, { followMode: followNow });
+            } catch {
+              // Fall back cleanly if WebGL context is unavailable
+              layer3dRef.current = null;
             }
-            layer.syncAll(mapped);
           };
           if (styleReadyRef.current) add();
           else mapRef.current.once("style.load", add);
         });
       } else {
-        layer3dRef.current.syncAll(mapped);
+        layer3dRef.current.syncAll(mapped, { followMode: followNow });
       }
     } else {
-      if (layer3dRef.current && m.getLayer("vehicles-3d")) {
-        m.removeLayer("vehicles-3d");
-        layer3dRef.current = null;
+      try {
+        if (layer3dRef.current && m.getStyle() && m.getLayer("vehicles-3d")) {
+          m.removeLayer("vehicles-3d");
+        }
+      } catch {
+        // ignore if style/context already gone
       }
+      layer3dRef.current = null;
       if (!layer2dRef.current) layer2dRef.current = new VehicleLayer2D(m);
       layer2dRef.current.syncAll(mapped);
     }
-  }, [vehicles, meId, shouldUse3D, mode]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [vehicles, meId, shouldUse3D, mode, camera]);
 
   // Sync route lines, waypoints, origin/dest, and alternative route callout bubbles
   useEffect(() => {
@@ -675,36 +850,74 @@ export function ConvoyMap({
     m.getCanvas().style.cursor = pickMode ? "crosshair" : "";
   }, [pickMode]);
 
-  // Camera modes (NAV_3D.md §1.4: pitch 60, dynamic zoom 17 -> 15.5, lower-third padding)
+  // Camera modes (NAV_3D.md §1.4: pitch 56, dynamic zoom 17.5 -> 15.5, lower-third padding)
   useEffect(() => {
     const m = mapRef.current;
-    if (!m || camera === "free") return;
+    if (!m) return;
+    layer3dRef.current?.setFollowMode(mode === "live" && camera === "follow");
+    if (camera === "free") {
+      if (lastCameraSyncRef.current) lastCameraSyncRef.current.camera = "free";
+      return;
+    }
 
     const reducedMotion =
       typeof window !== "undefined" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const duration = reducedMotion ? 0 : 750;
+    const prev = lastCameraSyncRef.current;
 
     if (camera === "follow") {
       const me = vehicles.find((v) => v.id === meId || v.isMe);
       if (me) {
         const speedKmh = me.speedKmh ?? 0;
         const targetZoom = speedKmh >= 60 ? 15.5 : speedKmh >= 25 ? 16.5 : 17.5;
+        const nextBearing = me.heading ?? 0;
+        const bearingDiff = prev ? Math.abs(((nextBearing - prev.bearing + 540) % 360) - 180) : 999;
+        const movedEnough =
+          !prev ||
+          prev.camera !== "follow" ||
+          prev.recenter !== recenterTrigger ||
+          Math.hypot(me.lng - prev.lng, me.lat - prev.lat) > 0.000015 ||
+          bearingDiff > 2 ||
+          Math.abs(targetZoom - prev.zoom) > 0.1;
+
+        if (!movedEnough) return;
+
+        lastCameraSyncRef.current = {
+          camera: "follow",
+          lng: me.lng,
+          lat: me.lat,
+          bearing: nextBearing,
+          zoom: targetZoom,
+          recenter: recenterTrigger,
+          routeLen: route.length,
+          previewLen: previewPins.length,
+        };
+
         const containerH = containerRef.current?.clientHeight ?? 600;
         m.easeTo({
           center: [me.lng, me.lat],
-          bearing: me.heading ?? 0,
+          bearing: nextBearing,
           pitch: mode === "live" ? 56 : 0,
           zoom: targetZoom,
           padding:
             mode === "live"
               ? { top: Math.round(containerH * 0.36), bottom: 48, left: 0, right: 0 }
               : { top: 0, bottom: 0, left: 0, right: 0 },
-          duration,
+          duration: reducedMotion ? 0 : 450,
+          easing: (t) => 1 - (1 - t) * (1 - t),
         });
         return;
       }
     }
+
+    const shouldRefitOverview =
+      !prev ||
+      prev.camera !== "overview" ||
+      prev.recenter !== recenterTrigger ||
+      prev.routeLen !== route.length ||
+      prev.previewLen !== previewPins.length;
+
+    if (!shouldRefitOverview) return;
 
     const coords: LngLat[] = [
       ...route,
@@ -712,6 +925,16 @@ export function ConvoyMap({
       ...previewPins.map((p) => [p.lng, p.lat] as LngLat),
     ];
     if (coords.length === 1) {
+      lastCameraSyncRef.current = {
+        camera: "overview",
+        lng: coords[0]![0],
+        lat: coords[0]![1],
+        bearing: 0,
+        zoom: Math.max(m.getZoom(), 11.5),
+        recenter: recenterTrigger,
+        routeLen: route.length,
+        previewLen: previewPins.length,
+      };
       m.flyTo({
         center: coords[0]!,
         zoom: Math.max(m.getZoom(), 11.5),
@@ -720,6 +943,16 @@ export function ConvoyMap({
         duration: reducedMotion ? 0 : 450,
       });
     } else if (coords.length >= 2) {
+      lastCameraSyncRef.current = {
+        camera: "overview",
+        lng: 0,
+        lat: 0,
+        bearing: 0,
+        zoom: 0,
+        recenter: recenterTrigger,
+        routeLen: route.length,
+        previewLen: previewPins.length,
+      };
       const [minX, minY, maxX, maxY] = bbox(lineString(coords));
       m.fitBounds(
         [

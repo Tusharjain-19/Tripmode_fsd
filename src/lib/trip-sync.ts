@@ -1,6 +1,6 @@
 // Backend sync for trips: create/join/load, live members, live positions and messages via Express + Socket.IO.
 import { useEffect, useRef, useState } from "react";
-import { apiFetch } from "./api";
+import { ApiError, apiFetch } from "./api";
 import type { AvatarId } from "./avatars";
 import { fetchRoutes, setRoutes, type RawRoute } from "./geo";
 import { getSocket, subscribeTripRoom } from "./socket";
@@ -186,8 +186,13 @@ export async function loadTrip(id: string) {
   let data: ApiTrip | null = null;
   try {
     data = await apiFetch<ApiTrip>(`/api/trips/${encodeURIComponent(id)}`);
-  } catch {
-    rememberTrip(null);
+  } catch (err) {
+    if (
+      err instanceof ApiError &&
+      (err.status === 403 || err.status === 404 || err.status === 410)
+    ) {
+      rememberTrip(null);
+    }
     return null;
   }
   if (!data) {
@@ -462,20 +467,48 @@ export async function invitePreview(code: string) {
   } | null>(`/api/invites/${encodeURIComponent(clean)}`);
 }
 
-/** Restore the remembered trip after reload. */
-export function useRestoreTrip(enabled: boolean) {
+/** Restore the remembered trip after reload. Returns true while restoration is in progress. */
+export function useRestoreTrip(enabled: boolean): boolean {
+  const [restoring, setRestoring] = useState(() =>
+    Boolean(enabled && !tripStore.get().trip?.id && rememberedTrip()),
+  );
+
   useEffect(() => {
-    if (!enabled || tripStore.get().trip?.id) return;
+    if (!enabled || tripStore.get().trip?.id) {
+      setRestoring(false);
+      return;
+    }
     const id = rememberedTrip();
-    if (id) void loadTrip(id);
+    if (!id) {
+      setRestoring(false);
+      return;
+    }
+    let alive = true;
+    setRestoring(true);
+    void loadTrip(id).finally(() => {
+      if (alive) setRestoring(false);
+    });
+    return () => {
+      alive = false;
+    };
   }, [enabled]);
+
+  return restoring;
 }
 
-/** Live member list. */
-export function useMembers(tripId: string | undefined) {
+/** Live member list + initial loading flag. */
+export function useMembersState(tripId: string | undefined): {
+  members: Member[];
+  loading: boolean;
+} {
   const [members, setMembers] = useState<Member[]>([]);
+  const [loadedTripId, setLoadedTripId] = useState<string | null>(null);
   useEffect(() => {
-    if (!tripId) return;
+    if (!tripId) {
+      setMembers([]);
+      setLoadedTripId(null);
+      return;
+    }
     let alive = true;
     const load = async () => {
       try {
@@ -485,6 +518,8 @@ export function useMembers(tripId: string | undefined) {
         if (alive && Array.isArray(data)) setMembers(data.map(toMember));
       } catch {
         // ignore transient error
+      } finally {
+        if (alive) setLoadedTripId(tripId);
       }
     };
     void load();
@@ -511,7 +546,12 @@ export function useMembers(tripId: string | undefined) {
       unsubRoom();
     };
   }, [tripId]);
-  return members;
+  return { members, loading: Boolean(tripId && loadedTripId !== tripId) };
+}
+
+/** Live member list. */
+export function useMembers(tripId: string | undefined) {
+  return useMembersState(tripId).members;
 }
 
 /** Live positions of every member, keyed by user id. */

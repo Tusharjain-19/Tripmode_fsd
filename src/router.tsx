@@ -2,7 +2,7 @@ import { Suspense, type ReactNode } from "react";
 import { createBrowserRouter, Outlet, type RouteObject } from "react-router-dom";
 import { NotificationDrawer, NotificationToasts } from "./components/NotificationCenter";
 import { LoadingScreen } from "./components/UI";
-import { lazyRetry } from "./lib/lazy-retry";
+import { hasChunkLoadFailure, lazyRetry } from "./lib/lazy-retry";
 import { useGlobalNotifications } from "./lib/notifications";
 import { HomePage } from "./pages/HomePage";
 import { NotFoundPage } from "./pages/NotFoundPage";
@@ -49,13 +49,20 @@ function RootLayout() {
 
 /** Zero-hook error fallback so even split-HMR hook errors recover cleanly. */
 function RouteErrorFallback() {
+  const isChunkUpdate = hasChunkLoadFailure();
   return (
     <div className="min-h-[100dvh] flex flex-col items-center justify-center bg-surface-dim p-6 text-center text-on-surface">
       <div className="max-w-sm w-full rounded-[16px] bg-surface p-6 shadow-2 space-y-4 border border-outline">
-        <span className="ms text-[44px] text-primary block">refresh</span>
-        <h2 className="text-[20px] font-medium">Page needs a quick reload</h2>
+        <span className="ms text-[44px] text-primary block">
+          {isChunkUpdate ? "refresh" : "error_outline"}
+        </span>
+        <h2 className="text-[20px] font-medium">
+          {isChunkUpdate ? "Page needs a quick reload" : "Something interrupted this view"}
+        </h2>
         <p className="text-[13px] text-on-surface-muted">
-          The app updated in the background. Reload to connect cleanly to your convoy.
+          {isChunkUpdate
+            ? "The app updated in the background. Reload to connect cleanly to your convoy."
+            : "Your convoy session is safe. Try reloading this view or return home."}
         </p>
         <div className="flex flex-col gap-2 pt-1">
           <button
@@ -63,7 +70,7 @@ function RouteErrorFallback() {
             onClick={() => window.location.reload()}
             className="h-12 w-full rounded-full bg-primary text-on-primary text-[14px] font-medium hover:bg-primary-hover cursor-pointer"
           >
-            Reload Trip Mode
+            {isChunkUpdate ? "Reload Trip Mode" : "Try Again"}
           </button>
           <a
             href="/"

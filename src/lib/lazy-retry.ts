@@ -2,6 +2,11 @@ import { lazy, type ComponentType } from "react";
 
 const RELOAD_STORAGE_KEY = "tripmode.chunkReloadAt";
 const RELOAD_COOLDOWN_MS = 30_000;
+let chunkFailureFlag = false;
+
+export function hasChunkLoadFailure(): boolean {
+  return chunkFailureFlag;
+}
 
 /**
  * React.lazy that survives a stale module URL (e.g. after a production deploy):
@@ -20,6 +25,7 @@ export function lazyRetry<T extends ComponentType<any>>(
       try {
         return await load();
       } catch (err) {
+        chunkFailureFlag = true;
         if (!import.meta.env.DEV && typeof sessionStorage !== "undefined") {
           const lastReload = Number(sessionStorage.getItem(RELOAD_STORAGE_KEY) || "0");
           if (Date.now() - lastReload > RELOAD_COOLDOWN_MS) {

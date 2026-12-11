@@ -12,7 +12,16 @@ import { Button, Icon } from "./UI";
 
 function LiveAvatarPreview3D({ avatarId, colour }: { avatarId: AvatarId; colour: string }) {
   const hostRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<{
+    ready: boolean;
+    swapModel: (nextAvatar: AvatarId, nextColour: string) => void;
+    nudgeYaw: (deltaRad: number) => void;
+  } | null>(null);
+  const dragRef = useRef<{ active: boolean; lastX: number }>({ active: false, lastX: 0 });
+  const latestRef = useRef({ avatarId, colour });
+  latestRef.current = { avatarId, colour };
 
+  // Mount ONE WebGLRenderer for the open modal and clean it up with forceContextLoss() on close
   useEffect(() => {
     const container = hostRef.current;
     if (!container) return;
@@ -21,125 +30,171 @@ function LiveAvatarPreview3D({ avatarId, colour }: { avatarId: AvatarId; colour:
     let rafId = 0;
     let cleanup: (() => void) | null = null;
 
-    const def = getAvatar(avatarId);
-
     void (async () => {
       const THREE = await import("three");
-      const { GLTFLoader } = await import("three/examples/jsm/loaders/GLTFLoader.js");
+      const { RoomEnvironment } =
+        await import("three/examples/jsm/environments/RoomEnvironment.js");
+      const SkeletonUtils = await import("three/examples/jsm/utils/SkeletonUtils.js");
+      const {
+        buildPuckMesh,
+        createContactShadowTexture,
+        loadVehicleTemplate,
+        upgradeVehicleMaterials,
+      } = await import("./map/vehiclePbr");
       if (disposed || !container) return;
 
-      const width = container.clientWidth || 220;
-      const height = container.clientHeight || 150;
+      const width = container.clientWidth || 260;
+      const height = container.clientHeight || 160;
       const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       renderer.setSize(width, height);
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.12;
       container.innerHTML = "";
       container.appendChild(renderer.domElement);
 
       const scene = new THREE.Scene();
-      const camera = new THREE.PerspectiveCamera(36, width / height, 0.1, 50);
-      camera.position.set(3.4, -3.8, 2.4);
+      const camera = new THREE.PerspectiveCamera(35, width / height, 0.1, 50);
+      camera.position.set(3.2, -3.7, 2.15);
       camera.up.set(0, 0, 1);
-      camera.lookAt(0, 0, 0.45);
+      camera.lookAt(0, 0, 0.42);
 
-      scene.add(new THREE.HemisphereLight(0xf8fbff, 0x80868b, 0.95));
-      const keyLight = new THREE.DirectionalLight(0xffffff, 1.25);
+      let envRT: import("three").WebGLRenderTarget | null = null;
+      try {
+        const pmrem = new THREE.PMREMGenerator(renderer);
+        envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
+        scene.environment = envRT.texture;
+        pmrem.dispose();
+      } catch {
+        // Fallback cleanly to direct lighting
+      }
+
+      scene.add(new THREE.HemisphereLight(0xf8fbff, 0x6f7680, 1.0));
+      const keyLight = new THREE.DirectionalLight(0xfffdf8, 1.45);
       keyLight.position.set(4, -5, 6);
       scene.add(keyLight);
-      const rimLight = new THREE.DirectionalLight(0xe8f0fe, 0.45);
+      const rimLight = new THREE.DirectionalLight(0xdbeafe, 0.65);
       rimLight.position.set(-4, 5, 3);
       scene.add(rimLight);
 
-      // Google Maps primary blue halo ring + subtle contact shadow
-      const ringGeo = new THREE.RingGeometry(1.45, 1.65, 48);
-      const ringMat = new THREE.MeshBasicMaterial({
-        color: 0x1a73e8,
-        side: THREE.DoubleSide,
-        transparent: true,
-        opacity: 0.85,
-      });
-      const ring = new THREE.Mesh(ringGeo, ringMat);
-      ring.position.z = 0.01;
+      // Google Maps blue status ring + soft elliptical contact shadow
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(1.48, 1.66, 56),
+        new THREE.MeshBasicMaterial({
+          color: 0x1a73e8,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.85,
+        }),
+      );
+      ring.position.z = 0.008;
       scene.add(ring);
 
+      const shadowTex = createContactShadowTexture();
+      const shadowPlane = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.75, 2.8),
+        new THREE.MeshBasicMaterial({
+          map: shadowTex,
+          transparent: true,
+          opacity: 0.88,
+          depthWrite: false,
+        }),
+      );
+      shadowPlane.position.z = 0.012;
+
       const pivot = new THREE.Group();
+      pivot.add(shadowPlane);
+      const modelSlot = new THREE.Group();
+      pivot.add(modelSlot);
       scene.add(pivot);
 
-      if (!def.modelUrl) {
-        // Beveled Google Maps 3D navigation puck
-        const disc = new THREE.Mesh(
-          new THREE.CylinderGeometry(1.08, 1.12, 0.12, 32),
-          new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.25, metalness: 0.08 }),
-        );
-        disc.rotation.x = Math.PI / 2;
-        disc.position.z = 0.07;
-        pivot.add(disc);
+      let activeSwapKey = "";
+      let userYawOffset = -0.35;
 
-        const shape = new THREE.Shape();
-        shape.moveTo(0, 0.72);
-        shape.lineTo(0.52, -0.44);
-        shape.lineTo(0, -0.2);
-        shape.lineTo(-0.52, -0.44);
-        shape.closePath();
-        const arrow = new THREE.Mesh(
-          new THREE.ExtrudeGeometry(shape, {
-            depth: 0.14,
-            bevelEnabled: true,
-            bevelThickness: 0.045,
-            bevelSize: 0.04,
-            bevelSegments: 2,
-          }),
-          new THREE.MeshStandardMaterial({
-            color: new THREE.Color(colour),
-            roughness: 0.22,
-            metalness: 0.14,
-          }),
-        );
-        arrow.position.z = 0.15;
-        pivot.add(arrow);
-      } else {
-        const loader = new GLTFLoader();
-        try {
-          const gltf = await loader.loadAsync(def.modelUrl);
-          if (disposed) return;
-          const model = gltf.scene;
-          const scale = 2.6 / Math.max(1.5, def.lengthMeters);
-          model.scale.setScalar(scale);
-          model.traverse((obj) => {
-            if ((obj as { isMesh?: boolean }).isMesh) {
-              const mesh = obj as import("three").Mesh;
-              const mat = mesh.material as import("three").MeshStandardMaterial;
-              if (mat && mat.name === "Body") {
-                const cloned = mat.clone();
-                cloned.color.set(colour);
-                mesh.material = cloned;
-              }
-            }
+      const clearSlot = () => {
+        while (modelSlot.children.length > 0) {
+          const child = modelSlot.children[modelSlot.children.length - 1]!;
+          modelSlot.remove(child);
+          child.traverse((obj) => {
+            const m = obj as import("three").Mesh;
+            if (m.geometry) m.geometry.dispose();
+            if (Array.isArray(m.material)) m.material.forEach((x) => x.dispose());
+            else if (m.material) m.material.dispose();
           });
-          pivot.add(model);
-        } catch {
-          // ignore if aborted
         }
-      }
+      };
 
-      const start = performance.now();
+      const swapModel = (nextAvatar: AvatarId, nextColour: string) => {
+        const key = `${nextAvatar}:${nextColour}`;
+        if (activeSwapKey === key) return;
+        activeSwapKey = key;
+        const def = getAvatar(nextAvatar);
+        const isBike = def.vehicleType === "bike";
+        shadowPlane.scale.set(isBike ? 0.55 : 1, nextAvatar === "puck" ? 0.65 : 1, 1);
+
+        clearSlot();
+
+        if (!def.modelUrl) {
+          const { root } = buildPuckMesh(nextColour);
+          root.position.z = 0.04;
+          modelSlot.add(root);
+          return;
+        }
+
+        void loadVehicleTemplate(def.modelUrl).then((template) => {
+          if (disposed || !template || activeSwapKey !== key) return;
+          const model = SkeletonUtils.clone(template);
+          const scale = def.vehicleType === "bike" ? 1.18 : 2.75 / Math.max(1.5, def.lengthMeters);
+          model.scale.setScalar(scale);
+          upgradeVehicleMaterials(model, nextColour, true);
+          modelSlot.add(model);
+        });
+      };
+
+      stageRef.current = {
+        ready: true,
+        swapModel,
+        nudgeYaw: (deltaRad) => {
+          userYawOffset += deltaRad;
+        },
+      };
+
+      // Load initially selected avatar
+      swapModel(latestRef.current.avatarId, latestRef.current.colour);
+
+      let lastTs = performance.now();
       const renderLoop = (now: number) => {
         if (disposed) return;
-        // 12 seconds per 360 degree turntable rotation
-        pivot.rotation.z = ((now - start) / 12000) * Math.PI * 2;
+        const dt = Math.min(0.05, (now - lastTs) / 1000);
+        lastTs = now;
+        if (!dragRef.current.active) {
+          userYawOffset += dt * ((Math.PI * 2) / 11);
+        }
+        pivot.rotation.z = userYawOffset;
         renderer.render(scene, camera);
         rafId = requestAnimationFrame(renderLoop);
       };
       rafId = requestAnimationFrame(renderLoop);
 
       cleanup = () => {
+        stageRef.current = null;
         cancelAnimationFrame(rafId);
+        clearSlot();
         scene.traverse((obj) => {
           const m = obj as import("three").Mesh;
           if (m.geometry) m.geometry.dispose();
           if (Array.isArray(m.material)) m.material.forEach((x) => x.dispose());
           else if (m.material) m.material.dispose();
         });
+        scene.environment = null;
+        envRT?.dispose();
+        shadowTex?.dispose();
+        try {
+          renderer.forceContextLoss();
+        } catch {
+          // ignore
+        }
         renderer.dispose();
         container.innerHTML = "";
       };
@@ -150,13 +205,33 @@ function LiveAvatarPreview3D({ avatarId, colour }: { avatarId: AvatarId; colour:
       cancelAnimationFrame(rafId);
       cleanup?.();
     };
+  }, []);
+
+  useEffect(() => {
+    stageRef.current?.swapModel(avatarId, colour);
   }, [avatarId, colour]);
 
   return (
     <div
       ref={hostRef}
-      className="h-[148px] w-full flex items-center justify-center"
-      aria-label={`3D preview of ${getAvatar(avatarId).label}`}
+      onPointerDown={(e) => {
+        dragRef.current = { active: true, lastX: e.clientX };
+        e.currentTarget.setPointerCapture(e.pointerId);
+      }}
+      onPointerMove={(e) => {
+        if (!dragRef.current.active) return;
+        const dx = e.clientX - dragRef.current.lastX;
+        dragRef.current.lastX = e.clientX;
+        stageRef.current?.nudgeYaw(dx * 0.014);
+      }}
+      onPointerUp={() => {
+        dragRef.current.active = false;
+      }}
+      onPointerCancel={() => {
+        dragRef.current.active = false;
+      }}
+      className="h-[160px] w-full flex items-center justify-center touch-pan-y cursor-grab active:cursor-grabbing"
+      aria-label={`3D preview of ${getAvatar(avatarId).label}. Drag to rotate.`}
     />
   );
 }
