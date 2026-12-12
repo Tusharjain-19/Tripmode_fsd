@@ -28,3 +28,10 @@ npm-debug.log*
 *.local.json
 temp-*
 *.tmp
+
+# Mobile build intermediates & signing keys
+mobile/keystore/*.jks
+mobile/keystore/*.keystore
+mobile/android/keystore.properties
+mobile/android/.gradle
+mobile/android/**/build

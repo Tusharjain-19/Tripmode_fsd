@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { apiFetch, getAuthToken } from "@/lib/api";
+import { apiFetch, getAuthToken, isNativeApp } from "@/lib/api";
 import { getSocket } from "@/lib/socket";
 import { getNotificationPermission, useNotificationStore } from "@/store/notificationStore";
 
@@ -59,7 +59,7 @@ export function isPushSupported(): boolean {
 let swPromise: Promise<ServiceWorkerRegistration | null> | null = null;
 
 export function registerNotificationWorker(): Promise<ServiceWorkerRegistration | null> {
-  if (typeof window === "undefined" || !("serviceWorker" in navigator)) {
+  if (typeof window === "undefined" || isNativeApp() || !("serviceWorker" in navigator)) {
     return Promise.resolve(null);
   }
   if (!swPromise) {

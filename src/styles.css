@@ -127,10 +127,12 @@
 @layer base {
   * {
     border-color: var(--outline);
+    -webkit-tap-highlight-color: transparent;
   }
   html {
     scroll-behavior: smooth;
     text-rendering: optimizeLegibility;
+    overscroll-behavior-y: contain;
   }
   body {
     background-color: var(--surface-dim);
@@ -138,6 +140,13 @@
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    overscroll-behavior-y: contain;
+    touch-action: manipulation;
+  }
+  button,
+  a,
+  [role="button"] {
+    touch-action: manipulation;
   }
 }
 

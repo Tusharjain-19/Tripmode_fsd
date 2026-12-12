@@ -1,4 +1,7 @@
+import { Capacitor } from "@capacitor/core";
+
 const TOKEN_KEY = "tripmode.authToken";
+const API_OVERRIDE_KEY = "tripmode.apiUrl";
 
 export class ApiError extends Error {
   status: number;
@@ -12,11 +15,48 @@ export class ApiError extends Error {
   }
 }
 
+export function isNativeApp(): boolean {
+  try {
+    return Capacitor.isNativePlatform();
+  } catch {
+    return false;
+  }
+}
+
 export function getApiBase(): string {
   if (typeof import.meta !== "undefined" && import.meta.env?.["VITE_API_URL"]) {
     return String(import.meta.env["VITE_API_URL"]).replace(/\/$/, "");
   }
+  if (typeof window !== "undefined" && isNativeApp()) {
+    try {
+      const override = localStorage.getItem(API_OVERRIDE_KEY);
+      if (override) return override.trim().replace(/\/$/, "");
+    } catch {
+      // ignore storage errors
+    }
+  }
   return "";
+}
+
+/**
+ * Canonical public website base used when generating shareable convoy links & QR codes.
+ * Prevents Capacitor native builds from sharing `https://localhost/join/...`.
+ */
+export function getPublicWebBase(): string {
+  if (typeof import.meta !== "undefined" && import.meta.env?.["VITE_PUBLIC_WEB_URL"]) {
+    return String(import.meta.env["VITE_PUBLIC_WEB_URL"]).replace(/\/$/, "");
+  }
+  const apiBase = getApiBase();
+  if (apiBase && /^https?:\/\//i.test(apiBase)) {
+    return apiBase;
+  }
+  if (typeof window !== "undefined" && !isNativeApp()) {
+    const origin = window.location.origin;
+    if (origin && !origin.startsWith("capacitor://")) {
+      return origin;
+    }
+  }
+  return "https://tripmode.app";
 }
 
 export function getAuthToken(): string | null {

@@ -1,4 +1,6 @@
+import { Geolocation, type Position } from "@capacitor/geolocation";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { isNativePlatform } from "./native";
 
 export type GeoFix = {
   lng: number;
@@ -80,6 +82,7 @@ export function useGeolocation() {
   const [error, setError] = useState<string | null>(null);
 
   const watchId = useRef<number | null>(null);
+  const nativeWatchId = useRef<string | null>(null);
   const lastPublished = useRef<GeoFix | null>(null);
   const lastAccepted = useRef<GeoFix | null>(null);
   const lastCompassRef = useRef<{ deg: number; at: number } | null>(null);
@@ -91,6 +94,11 @@ export function useGeolocation() {
       navigator.geolocation.clearWatch(watchId.current);
     }
     watchId.current = null;
+    if (nativeWatchId.current !== null) {
+      const id = nativeWatchId.current;
+      nativeWatchId.current = null;
+      void Geolocation.clearWatch({ id }).catch(() => undefined);
+    }
   }, []);
 
   const pause = useCallback(() => setIsPaused(true), []);
@@ -98,15 +106,7 @@ export function useGeolocation() {
   const togglePause = useCallback(() => setIsPaused((p) => !p), []);
 
   const request = useCallback(() => {
-    if (typeof navigator === "undefined" || !navigator.geolocation) {
-      setState("unavailable");
-      setError("This browser cannot share location.");
-      return;
-    }
-    setState("asking");
-    stop();
-
-    const acceptPosition = (p: GeolocationPosition) => {
+    const acceptPosition = (p: GeolocationPosition | Position) => {
       setState("granted");
       setError(null);
 
@@ -168,7 +168,7 @@ export function useGeolocation() {
       if (e.code === e.PERMISSION_DENIED) {
         setState("denied");
         setError(
-          "Location permission was denied. Allow it in your browser settings, then try again.",
+          "Location permission was denied. Allow it in your device settings, then try again.",
         );
         stop();
       } else {
@@ -177,6 +177,60 @@ export function useGeolocation() {
         );
       }
     };
+
+    if (isNativePlatform()) {
+      setState("asking");
+      stop();
+      void (async () => {
+        try {
+          const perm = await Geolocation.requestPermissions();
+          if (perm.location === "denied" && perm.coarseLocation === "denied") {
+            setState("denied");
+            setError("Location permission was denied. Enable location in Android App Settings.");
+            return;
+          }
+          try {
+            const first = await Geolocation.getCurrentPosition({
+              enableHighAccuracy: true,
+              timeout: 8000,
+              maximumAge: 10000,
+            });
+            acceptPosition(first);
+          } catch {
+            // watchPosition below will continue waiting for GPS lock
+          }
+          const id = await Geolocation.watchPosition(
+            { enableHighAccuracy: true, timeout: 20000, maximumAge: 2000 },
+            (pos, err) => {
+              if (err) {
+                const msg = err instanceof Error ? err.message : String(err);
+                if (/denied|permission/i.test(msg)) {
+                  setState("denied");
+                  setError("Location permission was denied. Enable it in Android App Settings.");
+                } else {
+                  setError("Waiting for a GPS signal.");
+                }
+                return;
+              }
+              if (pos) acceptPosition(pos);
+            },
+          );
+          nativeWatchId.current = id;
+        } catch {
+          setState("unavailable");
+          setError("Could not start native GPS tracking.");
+        }
+      })();
+      return;
+    }
+
+    if (typeof navigator === "undefined" || !navigator.geolocation) {
+      setState("unavailable");
+      setError("This browser cannot share location.");
+      return;
+    }
+    setState("asking");
+    stop();
 
     // Request iOS compass permission safely during the user gesture if available
     const devOri =

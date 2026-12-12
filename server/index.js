@@ -65,6 +65,34 @@ export function createApp() {
     });
   });
 
+  // Android App Links (Digital Asset Links) verification endpoint
+  app.get("/.well-known/assetlinks.json", (_req, res) => {
+    const publicAssetLinks = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      "../public/.well-known/assetlinks.json",
+    );
+    if (config.androidAppSha256) {
+      const fingerprints = config.androidAppSha256
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      return res.type("application/json").json([
+        {
+          relation: ["delegate_permission/common.handle_all_urls"],
+          target: {
+            namespace: "android_app",
+            package_name: config.androidPackageName || "com.tripmode.app",
+            sha256_cert_fingerprints: fingerprints,
+          },
+        },
+      ]);
+    }
+    if (fs.existsSync(publicAssetLinks)) {
+      return res.type("application/json").sendFile(publicAssetLinks);
+    }
+    return res.status(404).json({ error: "assetlinks.json not configured" });
+  });
+
   const pushService = createPushService(io);
 
   app.use("/api/auth", authRouter);

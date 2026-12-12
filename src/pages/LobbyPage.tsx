@@ -5,7 +5,9 @@ import { ConvoyMap } from "@/components/ConvoyMap";
 import { Layout } from "@/components/Layout";
 import { Badge, Button, Card, Icon, Modal, RequireAuth, Toast, VehicleChip } from "@/components/UI";
 import type { Session } from "@/lib/auth";
+import { getPublicWebBase } from "@/lib/api";
 import { useRoutes } from "@/lib/geo";
+import { hapticTap, nativeShare } from "@/lib/native";
 import { soundFx } from "@/lib/sound";
 import { tripStore, useTrip } from "@/lib/trip-store";
 import {
@@ -150,12 +152,13 @@ function LobbyInner({ session }: { session: Session }) {
   const approved = members.filter((m) => m.approved);
   const pending = members.filter((m) => !m.approved);
   const readyCount = approved.filter((m) => m.ready).length;
-  const inviteUrl = `${window.location.origin}/join/${trip.inviteCode}`;
+  const inviteUrl = `${getPublicWebBase()}/join/${trip.inviteCode}`;
   const route = routes[trip.routeIndex] ?? routes[0];
 
   const copyCode = async () => {
     try {
       await navigator.clipboard.writeText(inviteUrl);
+      void hapticTap("success");
       setCopied(true);
       setToast("Invite link copied");
       setTimeout(() => setCopied(false), 2000);
@@ -165,18 +168,13 @@ function LobbyInner({ session }: { session: Session }) {
   };
 
   const shareInvite = async () => {
-    if (navigator.share) {
-      try {
-        await navigator.share({
-          title: `Join ${trip.name} on Trip Mode`,
-          text: `Use code ${trip.inviteCode} to join our convoy`,
-          url: inviteUrl,
-        });
-        return;
-      } catch {
-        // Fallback to copy
-      }
-    }
+    void hapticTap("light");
+    const shared = await nativeShare({
+      title: `Join ${trip.name} on Trip Mode`,
+      text: `Use code ${trip.inviteCode} to join our convoy`,
+      url: inviteUrl,
+    });
+    if (shared) return;
     await copyCode();
   };
 

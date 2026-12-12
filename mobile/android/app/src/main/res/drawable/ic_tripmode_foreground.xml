@@ -1,0 +1,33 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="120"
+    android:viewportHeight="120">
+    <!-- Route alignment centerline -->
+    <path
+        android:pathData="M60,22 L60,98"
+        android:strokeColor="#42FFFFFF"
+        android:strokeWidth="2.5"
+        android:strokeLineCap="round" />
+    <!-- Lead convoy vehicle (white with blue beacon) -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M60,26 L82,57 L60,50 L38,57 Z" />
+    <path
+        android:fillColor="#1A73E8"
+        android:pathData="M60,39 m-3,0 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0" />
+    <!-- Host escort vehicle (orange with white collar) -->
+    <path
+        android:fillColor="#E8710A"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2"
+        android:strokeLineJoin="round"
+        android:pathData="M60,55 L76,77 L60,71 L44,77 Z" />
+    <!-- Formation sweep vehicle (green) -->
+    <path
+        android:fillColor="#81C995"
+        android:strokeColor="#1557B0"
+        android:strokeWidth="1.2"
+        android:strokeLineJoin="round"
+        android:pathData="M60,76 L71,92 L60,87.5 L49,92 Z" />
+</vector>

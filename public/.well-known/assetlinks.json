@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.tripmode.app",
+      "sha256_cert_fingerprints": [
+        "06:9B:E6:4A:31:4C:85:1C:4D:7A:F5:15:03:33:56:DC:CD:BF:A2:E7:5F:21:AC:A8:76:0D:A0:28:F0:34:D2:53"
+      ]
+    }
+  }
+]

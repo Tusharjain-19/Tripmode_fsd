@@ -31,11 +31,12 @@ import {
   VehicleChip,
   type ConvoyStatus,
 } from "@/components/UI";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, getPublicWebBase } from "@/lib/api";
 import { DEFAULT_AVATAR, type AvatarId } from "@/lib/avatars";
 import { projectAlongKm, stepTurfDemo, useWakeLock } from "@/lib/demo-nav";
 import { matchOfflinePlaces, searchPlaces, useRoutes, type LngLat, type Place } from "@/lib/geo";
 import { lazyRetry } from "@/lib/lazy-retry";
+import { hapticTap, nativeShare, syncNativeStatusBar } from "@/lib/native";
 import { fetchGuidance, formatDistance, haversineM } from "@/lib/nav";
 import { NavigationEngine, type NavInputLeg, type NavState } from "@/lib/navigation";
 import { CATEGORIES, searchNearby, type NearbyPlace, type PlaceCategory } from "@/lib/places";
@@ -1275,13 +1276,15 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
   }, [activeSos, pinnedSos, activeFix]);
 
   const toggleTheme = () => {
+    void hapticTap("light");
     const nextDark = !document.documentElement.classList.contains("dark");
     document.documentElement.classList.toggle("dark", nextDark);
     localStorage.setItem("tripmode-theme", nextDark ? "dark" : "light");
+    void syncNativeStatusBar(nextDark);
   };
 
   const pendingMembers = useMemo(() => members.filter((m) => !m.approved), [members]);
-  const inviteUrl = `${window.location.origin}/join/${trip.inviteCode}`;
+  const inviteUrl = `${getPublicWebBase()}/join/${trip.inviteCode}`;
   const myAvatarValue: { avatarId: AvatarId; colour: string } = {
     avatarId: mine.avatar?.id ?? DEFAULT_AVATAR.avatarId,
     colour: mine.avatar?.colour ?? VEHICLE_HEX[mine.color] ?? DEFAULT_AVATAR.colour,
@@ -2465,8 +2468,29 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
             <Button
               variant="tonal"
               onClick={async () => {
+                void hapticTap("light");
+                const shared = await nativeShare({
+                  title: `Join ${trip.name} on Trip Mode`,
+                  text: `Use code ${trip.inviteCode} to join our live convoy`,
+                  url: inviteUrl,
+                });
+                if (shared) return;
                 try {
                   await navigator.clipboard.writeText(inviteUrl);
+                  setToast("Invite link copied");
+                } catch {
+                  setToast("Copy failed");
+                }
+              }}
+            >
+              Share
+            </Button>
+            <Button
+              variant="outlined"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(inviteUrl);
+                  void hapticTap("success");
                   setToast("Invite link copied");
                 } catch {
                   setToast("Copy failed");

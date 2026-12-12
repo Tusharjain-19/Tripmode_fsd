@@ -15,6 +15,8 @@ const envSchema = z.object({
   VAPID_PUBLIC_KEY: z.string().optional().default(""),
   VAPID_PRIVATE_KEY: z.string().optional().default(""),
   VAPID_SUBJECT: z.string().default("mailto:admin@tripmode.app"),
+  ANDROID_PACKAGE_NAME: z.string().default("com.tripmode.app"),
+  ANDROID_APP_SHA256: z.string().optional().default(""),
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -58,6 +60,9 @@ export const config = {
     new Set([
       ...clientOrigins,
       ...(renderOrigin ? [renderOrigin] : []),
+      "https://localhost",
+      "http://localhost",
+      "capacitor://localhost",
       ...(isProd ? [] : ["http://localhost:5173", "http://127.0.0.1:5173"]),
     ]),
   ),
@@ -68,4 +73,6 @@ export const config = {
   vapidPublicKey: env.VAPID_PUBLIC_KEY.trim(),
   vapidPrivateKey: env.VAPID_PRIVATE_KEY.trim(),
   vapidSubject: env.VAPID_SUBJECT.trim(),
+  androidPackageName: env.ANDROID_PACKAGE_NAME.trim(),
+  androidAppSha256: env.ANDROID_APP_SHA256.trim(),
 };

@@ -1,8 +1,10 @@
 import { Suspense, useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { lazyRetry } from "@/lib/lazy-retry";
+import { hapticTap, syncNativeStatusBar } from "@/lib/native";
 import { useNetworkStatus } from "@/lib/network";
 import { cn } from "@/lib/utils";
+import { MobileNav } from "./MobileNav";
 import { NotificationBell } from "./NotificationCenter";
 import { Icon, Logo } from "./UI";
 
@@ -37,9 +39,11 @@ export function Layout({
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
+    void syncNativeStatusBar(dark);
   }, [dark]);
 
   const toggleTheme = () => {
+    void hapticTap("light");
     const next = !dark;
     setDark(next);
     localStorage.setItem("tripmode-theme", next ? "dark" : "light");
@@ -117,12 +121,14 @@ export function Layout({
 
       <main
         className={cn(
-          "screen-in mx-auto px-3 sm:px-4 py-4 sm:py-6 pb-[max(env(safe-area-inset-bottom),40px)]",
+          "screen-in mx-auto px-3 sm:px-4 py-4 sm:py-6 pb-[calc(env(safe-area-inset-bottom)+88px)] sm:pb-10",
           maxWidth,
         )}
       >
         {children}
       </main>
+
+      <MobileNav onOpenScan={() => setScanOpen(true)} />
 
       {scanOpen && (
         <Suspense fallback={null}>
