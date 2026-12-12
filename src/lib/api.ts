@@ -24,9 +24,6 @@ export function isNativeApp(): boolean {
 }
 
 export function getApiBase(): string {
-  if (typeof import.meta !== "undefined" && import.meta.env?.["VITE_API_URL"]) {
-    return String(import.meta.env["VITE_API_URL"]).replace(/\/$/, "");
-  }
   if (typeof window !== "undefined" && isNativeApp()) {
     try {
       const override = localStorage.getItem(API_OVERRIDE_KEY);
@@ -35,20 +32,33 @@ export function getApiBase(): string {
       // ignore storage errors
     }
   }
+  if (typeof import.meta !== "undefined" && import.meta.env?.["VITE_API_URL"]) {
+    return String(import.meta.env["VITE_API_URL"]).replace(/\/$/, "");
+  }
   return "";
+}
+
+export function setApiBaseOverride(url: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    const clean = url.trim().replace(/\/$/, "");
+    if (!clean) {
+      localStorage.removeItem(API_OVERRIDE_KEY);
+    } else {
+      localStorage.setItem(API_OVERRIDE_KEY, clean);
+    }
+  } catch {
+    // ignore storage errors
+  }
 }
 
 /**
  * Canonical public website base used when generating shareable convoy links & QR codes.
- * Prevents Capacitor native builds from sharing `https://localhost/join/...`.
+ * Prevents Capacitor native builds from sharing `https://localhost/join/...` or LAN IPs.
  */
 export function getPublicWebBase(): string {
   if (typeof import.meta !== "undefined" && import.meta.env?.["VITE_PUBLIC_WEB_URL"]) {
     return String(import.meta.env["VITE_PUBLIC_WEB_URL"]).replace(/\/$/, "");
-  }
-  const apiBase = getApiBase();
-  if (apiBase && /^https?:\/\//i.test(apiBase)) {
-    return apiBase;
   }
   if (typeof window !== "undefined" && !isNativeApp()) {
     const origin = window.location.origin;
@@ -56,7 +66,15 @@ export function getPublicWebBase(): string {
       return origin;
     }
   }
-  return "https://tripmode.app";
+  const apiBase = getApiBase();
+  if (
+    apiBase &&
+    /^https:\/\//i.test(apiBase) &&
+    !/^https:\/\/(localhost|127\.|10\.|192\.168\.)/i.test(apiBase)
+  ) {
+    return apiBase;
+  }
+  return "https://tripmode-orcin.vercel.app";
 }
 
 export function getAuthToken(): string | null {
@@ -86,8 +104,10 @@ export function setAuthToken(token: string | null, sessionOnly = false): void {
 }
 
 async function refreshGuestToken(): Promise<string | null> {
+  const base = getApiBase();
+  if (isNativeApp() && !base) return null;
   try {
-    const res = await fetch(`${getApiBase()}/api/auth/guest`, { method: "POST" });
+    const res = await fetch(`${base}/api/auth/guest`, { method: "POST" });
     if (!res.ok) return null;
     const data = (await res.json()) as { token?: string };
     if (data.token) {
@@ -106,6 +126,14 @@ export async function apiFetch<T>(
   init: RequestInit = {},
   _retried = false,
 ): Promise<T> {
+  const base = getApiBase();
+  if (isNativeApp() && !base) {
+    throw new ApiError(
+      0,
+      "Set your Trip Mode backend server URL below (e.g. your Render URL or local Wi-Fi IP).",
+      "NO_API_URL",
+    );
+  }
   const token = getAuthToken();
   const headers = new Headers(init.headers);
   if (!headers.has("Content-Type") && init.body) {
@@ -115,7 +143,7 @@ export async function apiFetch<T>(
     headers.set("Authorization", `Bearer ${token}`);
   }
 
-  const res = await fetch(`${getApiBase()}${path}`, { ...init, headers });
+  const res = await fetch(`${base}${path}`, { ...init, headers });
 
   // On 401, clear expired token, mint a fresh guest token once, and retry once
   if (res.status === 401 && !_retried && !path.startsWith("/api/auth/")) {

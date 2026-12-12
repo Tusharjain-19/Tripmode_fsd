@@ -9,7 +9,7 @@
 - `tripmode-release.aab` — Signed Android App Bundle (Google Play Store upload)
 
 ## Deep Linking (Open in App if Installed, Otherwise Website)
-- Verified HTTPS App Links host (default): `tripmode.app` (override at build time via `APP_LINK_HOST`)
+- Verified HTTPS App Links host (default): `tripmode-orcin.vercel.app` (override at build time via `APP_LINK_HOST`)
 - Supported paths: `/join/<CODE>`, `/lobby/<TRIP_ID>`, `/trip/<TRIP_ID>`
 - Custom URL scheme fallback: `tripmode://join/<CODE>`
 - Digital Asset Links file: `public/.well-known/assetlinks.json` and Express route `GET /.well-known/assetlinks.json`

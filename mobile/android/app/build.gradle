@@ -23,7 +23,7 @@ android {
         versionCode 1
         versionName "1.0.0"
         manifestPlaceholders = [
-            appLinkHost: System.getenv("APP_LINK_HOST") ?: "tripmode.app"
+            appLinkHost: System.getenv("APP_LINK_HOST") ?: "tripmode-orcin.vercel.app"
         ]
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {

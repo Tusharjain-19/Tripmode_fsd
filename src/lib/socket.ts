@@ -44,9 +44,15 @@ export function getSocket(): Socket {
   return socket;
 }
 
-export function reconnectSocket(): void {
+export function reconnectSocket(recreate = false): void {
   if (socket) {
     const token = getAuthToken();
+    if (recreate) {
+      socket.disconnect();
+      socket = null;
+      if (token) getSocket();
+      return;
+    }
     socket.auth = { token };
     socket.disconnect();
     if (token) {
