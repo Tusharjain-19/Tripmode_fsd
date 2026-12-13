@@ -3,7 +3,7 @@ import { config } from "./config.js";
 import { store } from "./store.js";
 
 /** Create a signed JWT for a guest driver or an admin user. */
-export function signToken(payload, expiresIn = "30d") {
+export function signToken(payload, expiresIn = "24h") {
   return jwt.sign(payload, config.jwtSecret, { expiresIn });
 }
 

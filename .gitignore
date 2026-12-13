@@ -35,3 +35,4 @@ mobile/keystore/*.keystore
 mobile/android/keystore.properties
 mobile/android/.gradle
 mobile/android/**/build
+mobile/release/mapping.txt

@@ -1,10 +1,11 @@
 # Trip Mode — Step-by-Step Build Prompts (Antigravity / any AI coding agent)
 
 ## How to use
+
 1. Create `docs/` in your project root. Put `PROJECT.md` (your original spec), `DESIGN.md`, `FRONTEND.md`, `BACKEND.md`, `MONGODB_SETUP.md` there.
 2. Run prompts **in order, one per session/task**. Don't paste the next until the current one's "Done when" check passes on your machine.
 3. After each step: `git add . && git commit -m "step X"` — so you can roll back when the agent breaks something.
-4. If the agent drifts, paste: *"Stop. Re-read docs/<file>.md section X and follow it exactly."*
+4. If the agent drifts, paste: _"Stop. Re-read docs/<file>.md section X and follow it exactly."_
 
 Do the manual Atlas setup (MONGODB_SETUP.md Parts B–C1) yourself before Prompt 2. Never paste your real connection string into an AI chat — put it in `.env` yourself.
 

@@ -34,7 +34,35 @@ export function createApp() {
 
   app.use(
     helmet({
-      contentSecurityPolicy: false,
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: ["'self'", "'unsafe-inline'", "blob:"],
+          workerSrc: ["'self'", "blob:"],
+          styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+          fontSrc: ["'self'", "data:", "https://fonts.gstatic.com"],
+          imgSrc: [
+            "'self'",
+            "data:",
+            "blob:",
+            "https://tiles.openfreemap.org",
+            "https://*.openfreemap.org",
+          ],
+          connectSrc: [
+            "'self'",
+            "https://tripmode-fsd.onrender.com",
+            "wss://tripmode-fsd.onrender.com",
+            "https://tiles.openfreemap.org",
+            "https://*.openfreemap.org",
+            "https://router.project-osrm.org",
+            "https://photon.komoot.io",
+            "https://nominatim.openstreetmap.org",
+            "ws:",
+            "wss:",
+          ],
+          frameAncestors: ["'none'"],
+        },
+      },
       crossOriginEmbedderPolicy: false,
     }),
   );

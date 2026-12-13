@@ -1,0 +1,58 @@
+name: Android Release CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "public/**"
+      - "mobile/android/**"
+      - "capacitor.config.ts"
+      - "package.json"
+  workflow_dispatch:
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Install dependencies and verify checks
+        run: |
+          npm ci
+          npm run typecheck
+          npm run lint
+          npm test
+
+      - name: Build web bundle and sync Capacitor
+        env:
+          VITE_API_URL: https://tripmode-fsd.onrender.com
+          VITE_PUBLIC_WEB_URL: https://tripmode-fsd.onrender.com
+        run: |
+          npm run build
+          npx cap sync android
+
+      - name: Run Android unit tests and build unsigned Prod AAB/APK
+        working-directory: mobile/android
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testProdDebugUnitTest :app:assembleProdRelease :app:bundleProdRelease
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: tripmode-android-prod
+          path: |
+            mobile/android/app/build/outputs/apk/prod/release/*.apk
+            mobile/android/app/build/outputs/bundle/prodRelease/*.aab
+            mobile/android/app/build/outputs/mapping/prodRelease/mapping.txt

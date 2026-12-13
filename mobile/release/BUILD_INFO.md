@@ -1,7 +1,7 @@
 # Trip Mode Mobile Release Artifacts
 
 - **Package ID**: `com.tripmode.app`
-- **Version**: `1.0.2` (`versionCode: 3`)
+- **Version**: `1.0.3` (`versionCode: 4`)
 - **Signing Certificate SHA-256**: `06:9B:E6:4A:31:4C:85:1C:4D:7A:F5:15:03:33:56:DC:CD:BF:A2:E7:5F:21:AC:A8:76:0D:A0:28:F0:34:D2:53`
 
 ## Artifacts
@@ -25,5 +25,5 @@ npm run mobile:sync
 cd mobile\android
 $env:JAVA_HOME = "$env:USERPROFILE\.gradle\jdks\eclipse_adoptium-21-amd64-windows.2"
 $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
-.\gradlew.bat assembleRelease bundleRelease
+.\gradlew.bat :app:testProdDebugUnitTest :app:assembleProdRelease :app:bundleProdRelease
 ```

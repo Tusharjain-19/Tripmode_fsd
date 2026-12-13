@@ -531,6 +531,7 @@ export function RequireAuth({ children }: { children: (session: Session) => Reac
   const [attempt, setAttempt] = useState(0);
   const [serverUrl, setServerUrl] = useState(() => getApiBase());
   const native = isNativeApp();
+  const allowDevOverride = native && Boolean(import.meta.env?.DEV);
 
   useEffect(() => {
     if (session) return;
@@ -554,32 +555,28 @@ export function RequireAuth({ children }: { children: (session: Session) => Reac
           <Icon name="cloud_off" className="text-[48px] text-separated" />
           <h2 className="text-[22px] font-medium">Connection Required</h2>
           <p className="text-[14px] text-on-surface-muted">{err}</p>
-          {native && (
+          {allowDevOverride && (
             <div className="space-y-2 text-left">
               <Input
-                label="Backend Server URL"
+                label="Backend Server URL (Dev)"
                 type="url"
-                placeholder="https://your-api.onrender.com or http://192.168.0.3:5000"
+                placeholder="http://192.168.0.3:5000"
                 value={serverUrl}
                 onChange={(e) => setServerUrl(e.target.value)}
               />
-              <p className="text-[11px] text-on-surface-muted leading-4">
-                Enter your deployed Render/Railway API URL, or your PC&apos;s Wi-Fi IP while{" "}
-                <code className="font-mono">npm run dev:server</code> is running.
-              </p>
             </div>
           )}
           <Button
             className="w-full"
             onClick={() => {
-              if (native) {
+              if (allowDevOverride) {
                 setApiBaseOverride(serverUrl);
                 reconnectSocket(true);
               }
               setAttempt((a) => a + 1);
             }}
           >
-            {native ? "Save & Connect" : "Try again"}
+            {allowDevOverride ? "Save & Connect" : "Try again"}
           </Button>
           <Link to="/" className="block text-[14px] font-medium text-primary hover:underline">
             Back to Home

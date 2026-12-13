@@ -18,6 +18,13 @@ export function HomePage() {
   const savedTrips = useTripStore((s) => s.savedTrips);
 
   const [showJoin, setShowJoin] = useState(false);
+  const [primerDismissed, setPrimerDismissed] = useState(() => {
+    try {
+      return localStorage.getItem("tripmode.privacyPrimerDismissed") === "1";
+    } catch {
+      return false;
+    }
+  });
   const [digits, setDigits] = useState<string[]>(["", "", "", "", "", "", "", ""]);
   const boxRefs = useRef<(HTMLInputElement | null)[]>([]);
 
@@ -279,7 +286,7 @@ export function HomePage() {
           ) : (
             <div className="py-8 text-center space-y-3">
               <Icon name="explore" className="text-[48px] text-on-surface-muted/50 mx-auto block" />
-              <p className="text-[14px] text-on-surface-muted">
+              <p className="text-[12px] text-on-surface-muted/80">
                 No saved trips yet. Complete a convoy to save it here.
               </p>
               <Link to="/create" className="inline-block">
@@ -288,6 +295,42 @@ export function HomePage() {
             </div>
           )}
         </Card>
+
+        {!primerDismissed && (
+          <Card className="p-4 flex items-start justify-between gap-3 bg-surface">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <Icon name="shield_lock" className="text-[20px] text-primary shrink-0 mt-0.5" />
+              <div className="text-[12px] leading-4 text-on-surface-muted">
+                <span className="font-medium text-on-surface">Private by design:</span> GPS is
+                shared only with approved convoy members while live and purged when the trip ends.{" "}
+                <Link to="/privacy" className="text-primary font-medium hover:underline">
+                  Privacy &amp; Data Safety
+                </Link>
+              </div>
+            </div>
+            <button
+              type="button"
+              aria-label="Dismiss privacy notice"
+              onClick={() => {
+                setPrimerDismissed(true);
+                try {
+                  localStorage.setItem("tripmode.privacyPrimerDismissed", "1");
+                } catch {
+                  // ignore
+                }
+              }}
+              className="h-8 w-8 shrink-0 rounded-full flex items-center justify-center text-on-surface-muted hover:bg-surface-variant cursor-pointer"
+            >
+              <Icon name="close" className="text-[16px]" />
+            </button>
+          </Card>
+        )}
+
+        <div className="text-center text-[12px] text-on-surface-muted pb-1">
+          <Link to="/privacy" className="hover:text-primary hover:underline">
+            Privacy Policy &amp; Data Safety
+          </Link>
+        </div>
       </div>
     </Layout>
   );

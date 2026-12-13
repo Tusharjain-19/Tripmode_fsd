@@ -1,8 +1,10 @@
+import { Network } from "@capacitor/network";
 import { useEffect, useState, useCallback } from "react";
+import { isNativePlatform } from "./native";
 
 /**
  * Reactive hook to track online/offline connectivity status
- * with reliable active ping verification.
+ * with native Capacitor Network listener + active ping verification.
  */
 export function useNetworkStatus() {
   // Always default to online on startup to prevent false-positive offline banners
@@ -19,10 +21,11 @@ export function useNetworkStatus() {
       setWasOffline(true);
     }
 
+    let recoverTimer: ReturnType<typeof setTimeout> | null = null;
     const handleOnline = () => {
       setIsOnline(true);
-      const t = setTimeout(() => setWasOffline(false), 3000);
-      return () => clearTimeout(t);
+      if (recoverTimer) clearTimeout(recoverTimer);
+      recoverTimer = setTimeout(() => setWasOffline(false), 3000);
     };
 
     const handleOffline = () => {
@@ -33,9 +36,28 @@ export function useNetworkStatus() {
     window.addEventListener("online", handleOnline);
     window.addEventListener("offline", handleOffline);
 
+    let nativeHandle: { remove: () => Promise<void> } | null = null;
+    if (isNativePlatform()) {
+      void Network.getStatus()
+        .then((s) => {
+          if (!s.connected) handleOffline();
+        })
+        .catch(() => undefined);
+      void Network.addListener("networkStatusChange", (s) => {
+        if (s.connected) handleOnline();
+        else handleOffline();
+      })
+        .then((h) => {
+          nativeHandle = h;
+        })
+        .catch(() => undefined);
+    }
+
     return () => {
+      if (recoverTimer) clearTimeout(recoverTimer);
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
+      void nativeHandle?.remove().catch(() => undefined);
     };
   }, []);
 

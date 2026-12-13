@@ -11,18 +11,18 @@ npm i express socket.io mongoose jsonwebtoken bcryptjs cors helmet express-rate-
 npm i -D nodemon vitest supertest socket.io-client mongodb-memory-server
 ```
 
-| Package | Why |
-|---|---|
-| `express` | REST API |
-| `socket.io` | Real-time rooms per trip |
-| `mongoose` | MongoDB models |
-| `jsonwebtoken` | Guest + admin tokens |
-| `bcryptjs` | Admin password hash |
-| `helmet`, `cors` | Security headers, allowed origins |
-| `express-rate-limit` | REST abuse protection |
-| `zod` | Validate every request body/socket payload |
-| `nanoid` | Invite codes (`customAlphabet`) |
-| `mongodb-memory-server` | Real Mongo for tests, no cloud needed |
+| Package                 | Why                                        |
+| ----------------------- | ------------------------------------------ |
+| `express`               | REST API                                   |
+| `socket.io`             | Real-time rooms per trip                   |
+| `mongoose`              | MongoDB models                             |
+| `jsonwebtoken`          | Guest + admin tokens                       |
+| `bcryptjs`              | Admin password hash                        |
+| `helmet`, `cors`        | Security headers, allowed origins          |
+| `express-rate-limit`    | REST abuse protection                      |
+| `zod`                   | Validate every request body/socket payload |
+| `nanoid`                | Invite codes (`customAlphabet`)            |
+| `mongodb-memory-server` | Real Mongo for tests, no cloud needed      |
 
 Use **ES modules** (`"type": "module"` in package.json) consistently.
 
@@ -79,6 +79,7 @@ server/
 ## 4. Data Models (`store/models.js`)
 
 ### Trip
+
 ```js
 {
   code:        { type: String, unique: true, index: true },   // 6 chars
@@ -99,6 +100,7 @@ server/
 ```
 
 ### Member
+
 ```js
 {
   tripId: { type: ObjectId, ref: 'Trip', index: true },
@@ -119,6 +121,7 @@ server/
 ```
 
 ### TripPosition (latest fix per member only — keeps free tier small)
+
 ```js
 {
   tripId: ObjectId, memberId: ObjectId,
@@ -130,21 +133,25 @@ server/
 // unique index: { tripId: 1, memberId: 1 }  → use updateOne(..., { upsert: true })
 // TTL index: { expiresAt: 1 }, { expireAfterSeconds: 0 }  → set expiresAt = now + 24h on each write
 ```
+
 Why: the spec promises GPS is deleted when the trip ends. `deleteMany` on end does that; the **TTL index guarantees deletion even if the host never presses End**.
 
 ### Message
+
 ```js
 { tripId, memberId, kind: { enum: ['chat','alert','sos','system'] }, text, alertType, meta: Mixed, createdAt }
 // index { tripId: 1, createdAt: -1 }
 ```
 
 ### Stop
+
 ```js
 { tripId, suggestedBy: memberId, name, lat, lng, category: { enum: ['fuel','food','rest','other'] },
   votes: [memberId], status: { enum: ['suggested','accepted','done'] }, createdAt }
 ```
 
 ### Announcement
+
 ```js
 { text, severity: { enum: ['info','warning'] }, expiresAt: Date, createdAt }
 ```
@@ -166,35 +173,37 @@ Why: the spec promises GPS is deleted when the trip ends. `deleteMany` on end do
 
 All responses: success → JSON body; error → `{ error: { code, message } }` with proper status. Validate input with zod; reject unknown fields.
 
-| Method | Path | Auth | Body / Query | Returns |
-|---|---|---|---|---|
-| POST | `/api/auth/guest` | – | – | `{token,userId}` |
-| POST | `/api/auth/login` | – | `{email,password}` | `{token}` |
-| GET | `/api/geo/search` | guest | `?q=&lat=&lng=` | `[{name,address,lat,lng}]` |
-| GET | `/api/geo/route` | guest | `?from=lng,lat&to=lng,lat` | `[{geometry,distanceKm,durationMin}]` (up to 3) |
-| POST | `/api/trips` | guest | trip + host vehicle | `{trip, member}` |
-| GET | `/api/trips/invite/:code` | guest | – | preview `{name,origin,destination,hostName,memberCount,status,takenColors}` or 404/410 |
-| POST | `/api/trips/:code/join` | guest | `{name,vehicleLabel,vehicleType,color,consent:true}` | `{trip, member}` |
-| GET | `/api/trips/:id` | member | – | `{trip, members, stops, me}` |
-| PATCH | `/api/trips/:id` | host | `{status:'live'}` or `{inviteRevoked:true}` | `{trip}` |
-| POST | `/api/trips/:id/members/:mid/approval` | host | `{approved:boolean}` | `{member}` |
-| DELETE | `/api/trips/:id/members/:mid` | host | – | 204 |
-| POST | `/api/trips/:id/ready` | member | `{ready:boolean}` | `{member}` |
-| GET | `/api/trips/:id/messages` | member | `?before=<iso>&limit=50` | `[message]` |
-| GET/POST | `/api/trips/:id/stops` | member | stop | `[stop]` / `{stop}` |
-| POST | `/api/trips/:id/end` | host | – | `{summary}` |
-| GET | `/api/trips/:id/summary` | member | – | `{summary}` |
-| DELETE | `/api/trips/:id/data` | host | – | 204 (deletes messages, stops, members, positions; keeps nothing) |
-| GET | `/api/announcements/active` | – | – | `[announcement]` |
-| GET | `/api/admin/overview` | admin | – | `{trips,liveTrips,members,messages,recent:[...]}` |
-| POST | `/api/admin/announcements` | admin | `{text,severity,expiresInMin}` | `{announcement}` |
+| Method   | Path                                   | Auth   | Body / Query                                         | Returns                                                                                |
+| -------- | -------------------------------------- | ------ | ---------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| POST     | `/api/auth/guest`                      | –      | –                                                    | `{token,userId}`                                                                       |
+| POST     | `/api/auth/login`                      | –      | `{email,password}`                                   | `{token}`                                                                              |
+| GET      | `/api/geo/search`                      | guest  | `?q=&lat=&lng=`                                      | `[{name,address,lat,lng}]`                                                             |
+| GET      | `/api/geo/route`                       | guest  | `?from=lng,lat&to=lng,lat`                           | `[{geometry,distanceKm,durationMin}]` (up to 3)                                        |
+| POST     | `/api/trips`                           | guest  | trip + host vehicle                                  | `{trip, member}`                                                                       |
+| GET      | `/api/trips/invite/:code`              | guest  | –                                                    | preview `{name,origin,destination,hostName,memberCount,status,takenColors}` or 404/410 |
+| POST     | `/api/trips/:code/join`                | guest  | `{name,vehicleLabel,vehicleType,color,consent:true}` | `{trip, member}`                                                                       |
+| GET      | `/api/trips/:id`                       | member | –                                                    | `{trip, members, stops, me}`                                                           |
+| PATCH    | `/api/trips/:id`                       | host   | `{status:'live'}` or `{inviteRevoked:true}`          | `{trip}`                                                                               |
+| POST     | `/api/trips/:id/members/:mid/approval` | host   | `{approved:boolean}`                                 | `{member}`                                                                             |
+| DELETE   | `/api/trips/:id/members/:mid`          | host   | –                                                    | 204                                                                                    |
+| POST     | `/api/trips/:id/ready`                 | member | `{ready:boolean}`                                    | `{member}`                                                                             |
+| GET      | `/api/trips/:id/messages`              | member | `?before=<iso>&limit=50`                             | `[message]`                                                                            |
+| GET/POST | `/api/trips/:id/stops`                 | member | stop                                                 | `[stop]` / `{stop}`                                                                    |
+| POST     | `/api/trips/:id/end`                   | host   | –                                                    | `{summary}`                                                                            |
+| GET      | `/api/trips/:id/summary`               | member | –                                                    | `{summary}`                                                                            |
+| DELETE   | `/api/trips/:id/data`                  | host   | –                                                    | 204 (deletes messages, stops, members, positions; keeps nothing)                       |
+| GET      | `/api/announcements/active`            | –      | –                                                    | `[announcement]`                                                                       |
+| GET      | `/api/admin/overview`                  | admin  | –                                                    | `{trips,liveTrips,members,messages,recent:[...]}`                                      |
+| POST     | `/api/admin/announcements`             | admin  | `{text,severity,expiresInMin}`                       | `{announcement}`                                                                       |
 
 Every mutating trip route must also **emit the matching socket event** to `trip:<id>` so other clients update without refetching.
 
 ### Invite code
+
 `customAlphabet('ABCDEFGHJKLMNPQRSTUVWXYZ23456789', 6)` — no `0/O/1/I`. Retry on duplicate-key error (max 5).
 
 ### Join rules
+
 - Trip `ended` or `inviteRevoked` → 410.
 - `consent !== true` → 400.
 - Color already taken by approved member → 409.
@@ -220,33 +229,35 @@ Call free services **from the server**, not the browser: one place to cache, set
 ```js
 const io = new Server(httpServer, {
   cors: { origin: config.clientOrigins, credentials: true },
-  maxHttpBufferSize: 512 * 1024   // 512 KB — enough for a 10s Opus voice clip
+  maxHttpBufferSize: 512 * 1024, // 512 KB — enough for a 10s Opus voice clip
 });
 ```
 
 ### Connection flow
+
 1. `socketAuth` verifies JWT → `socket.data.userId`.
 2. Client emits `trip:join {tripId}` → server checks approved membership → `socket.join('trip:'+tripId)`, stores `socket.data.memberId`, emits `trip:state` (members + latest positions) back to that socket only.
 3. On `disconnect` → broadcast `member:presence {memberId, online:false}`.
 
 ### Events
 
-| Direction | Event | Payload | Server logic |
-|---|---|---|---|
-| C→S | `trip:join` | `{tripId}` | membership check, join room |
-| C→S | `position:update` | `{lat,lng,speedKmh,heading,accuracyM,ts}` | see §9 |
-| S→C | `position:updated` | `{memberId,lat,lng,speedKmh,heading,alongKm,status,gapKm,ts}` | broadcast |
-| C→S | `chat:send` | `{text}` (1–500 chars) | save + broadcast `chat:new` |
-| C→S | `alert:send` | `{type: 'slow'|'fuel'|'break'|'food'|'wait'}` | save + broadcast `alert:new` |
-| C→S | `sos:raise` / `sos:resolve` | `{lat,lng,note?}` | save + broadcast `sos:new` / `sos:resolved` (bypasses rate limit) |
-| C→S | `ptt:clip` | `{audio: ArrayBuffer, mime, durationMs}` (≤10 000ms) | **relay only, never store** → `socket.to(room).emit('ptt:clip', {memberId, ...})` |
-| S→C | `member:joined` / `member:updated` / `member:removed` | `{member}` | from REST routes |
-| S→C | `trip:status` | `{status, summary?}` | on start/end |
-| S→C | `stop:new` / `stop:updated` | `{stop}` | from REST |
-| S→C | `announcement:new` | `{announcement}` | global `io.emit` |
-| S→C | `error:event` | `{code,message}` | on validation/rate failure |
+| Direction | Event                                                 | Payload                                                       | Server logic                                                                      |
+| --------- | ----------------------------------------------------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| C→S       | `trip:join`                                           | `{tripId}`                                                    | membership check, join room                                                       |
+| C→S       | `position:update`                                     | `{lat,lng,speedKmh,heading,accuracyM,ts}`                     | see §9                                                                            |
+| S→C       | `position:updated`                                    | `{memberId,lat,lng,speedKmh,heading,alongKm,status,gapKm,ts}` | broadcast                                                                         |
+| C→S       | `chat:send`                                           | `{text}` (1–500 chars)                                        | save + broadcast `chat:new`                                                       |
+| C→S       | `alert:send`                                          | `{type: 'slow'                                                | 'fuel'                                                                            | 'break' | 'food' | 'wait'}` | save + broadcast `alert:new` |
+| C→S       | `sos:raise` / `sos:resolve`                           | `{lat,lng,note?}`                                             | save + broadcast `sos:new` / `sos:resolved` (bypasses rate limit)                 |
+| C→S       | `ptt:clip`                                            | `{audio: ArrayBuffer, mime, durationMs}` (≤10 000ms)          | **relay only, never store** → `socket.to(room).emit('ptt:clip', {memberId, ...})` |
+| S→C       | `member:joined` / `member:updated` / `member:removed` | `{member}`                                                    | from REST routes                                                                  |
+| S→C       | `trip:status`                                         | `{status, summary?}`                                          | on start/end                                                                      |
+| S→C       | `stop:new` / `stop:updated`                           | `{stop}`                                                      | from REST                                                                         |
+| S→C       | `announcement:new`                                    | `{announcement}`                                              | global `io.emit`                                                                  |
+| S→C       | `error:event`                                         | `{code,message}`                                              | on validation/rate failure                                                        |
 
 ### Per-socket rate limits (token bucket)
+
 `position:update` 1/s · `chat:send` 5 per 10s · `alert:send` 3 per 10s · `ptt:clip` 1 per 3s · `sos:*` unlimited.
 
 ---
@@ -254,6 +265,7 @@ const io = new Server(httpServer, {
 ## 9. Position Pipeline (core logic)
 
 On `position:update`:
+
 1. Validate (zod): lat ∈ [-90,90], lng ∈ [-180,180], accuracy ≤ 100m (drop worse fixes), `ts` within ±30s of server time.
 2. Trip must be `live`; member must be approved.
 3. **Speed check:** haversine(lastFix, newFix) / Δt. If implied speed > 200 km/h → reject (GPS jump or spoof). Emit `error:event` only once per minute, not every fix.
@@ -272,6 +284,7 @@ On `position:update`:
 ## 10. Ending a Trip (`POST /api/trips/:id/end`)
 
 Order matters — compute before you delete:
+
 1. Flush pending positions.
 2. Build `summary` from Trip + Members' `stats` + stop count: distance = max member `distanceKm` (or route distance if nobody moved), duration = `endedAt - startedAt`, longestGap = max `maxGapKm`, arrivals sorted by `arrivedAt`.
 3. Save `trip.summary`, `status='ended'`, `endedAt`.
@@ -282,6 +295,7 @@ Order matters — compute before you delete:
 ---
 
 ## 11. Security & Ops Checklist
+
 - `helmet()`, `cors({ origin: CLIENT_ORIGIN list })`, `express.json({ limit: '100kb' })`.
 - REST rate limit: 100 req / 15 min per IP globally; 10/min on `/auth/*` and `/trips/:code/join`.
 - Never log full JWTs or coordinates in production.
@@ -293,18 +307,18 @@ Order matters — compute before you delete:
 
 ## 12. Backend Build Order
 
-| Step | Deliverable | Done when |
-|---|---|---|
-| B1 | `config.js`, `index.js`, `/api/health` | `curl localhost:5000/api/health` → ok |
-| B2 | Mongo connection + `models.js` + memoryStore | Health shows `db: "mongo"` with URI, `memory` without |
-| B3 | `auth.js` + `/api/auth/*` | Guest token works; admin login works |
-| B4 | `/api/geo/*` proxy with cache | Search "Mysore" returns results; route returns ≥1 geometry |
-| B5 | Trips: create, invite preview, join, get | Postman/Thunder Client flow passes |
-| B6 | Lobby: approval, remove, ready, start | Status changes to `live` |
-| B7 | Socket: auth, `trip:join`, presence | Two browser tabs see each other |
-| B8 | Position pipeline (§9) | Moving demo vehicle updates the other tab with status |
-| B9 | Chat, alerts, stops, SOS | Events reach all tabs; messages persist |
-| B10 | PTT relay | Clip plays in second tab |
-| B11 | End trip + summary + purge | `tripPositions` collection empty for that trip after end |
-| B12 | Admin overview + announcements | Banner appears on all clients |
-| B13 | Tests (vitest + supertest + mongodb-memory-server) | `npm test` green |
+| Step | Deliverable                                        | Done when                                                  |
+| ---- | -------------------------------------------------- | ---------------------------------------------------------- |
+| B1   | `config.js`, `index.js`, `/api/health`             | `curl localhost:5000/api/health` → ok                      |
+| B2   | Mongo connection + `models.js` + memoryStore       | Health shows `db: "mongo"` with URI, `memory` without      |
+| B3   | `auth.js` + `/api/auth/*`                          | Guest token works; admin login works                       |
+| B4   | `/api/geo/*` proxy with cache                      | Search "Mysore" returns results; route returns ≥1 geometry |
+| B5   | Trips: create, invite preview, join, get           | Postman/Thunder Client flow passes                         |
+| B6   | Lobby: approval, remove, ready, start              | Status changes to `live`                                   |
+| B7   | Socket: auth, `trip:join`, presence                | Two browser tabs see each other                            |
+| B8   | Position pipeline (§9)                             | Moving demo vehicle updates the other tab with status      |
+| B9   | Chat, alerts, stops, SOS                           | Events reach all tabs; messages persist                    |
+| B10  | PTT relay                                          | Clip plays in second tab                                   |
+| B11  | End trip + summary + purge                         | `tripPositions` collection empty for that trip after end   |
+| B12  | Admin overview + announcements                     | Banner appears on all clients                              |
+| B13  | Tests (vitest + supertest + mongodb-memory-server) | `npm test` green                                           |

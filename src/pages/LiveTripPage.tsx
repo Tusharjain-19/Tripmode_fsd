@@ -36,7 +36,14 @@ import { DEFAULT_AVATAR, type AvatarId } from "@/lib/avatars";
 import { projectAlongKm, stepTurfDemo, useWakeLock } from "@/lib/demo-nav";
 import { matchOfflinePlaces, searchPlaces, useRoutes, type LngLat, type Place } from "@/lib/geo";
 import { lazyRetry } from "@/lib/lazy-retry";
-import { hapticTap, nativeShare, syncNativeStatusBar } from "@/lib/native";
+import {
+  hapticTap,
+  nativeShare,
+  setNativeKeepAwake,
+  startNativeConvoyService,
+  stopNativeConvoyService,
+  syncNativeStatusBar,
+} from "@/lib/native";
 import { fetchGuidance, formatDistance, haversineM } from "@/lib/nav";
 import { NavigationEngine, type NavInputLeg, type NavState } from "@/lib/navigation";
 import { CATEGORIES, searchNearby, type NearbyPlace, type PlaceCategory } from "@/lib/places";
@@ -244,6 +251,15 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
   const clearActive = useTripStore((s) => s.clearActive);
 
   useWakeLock(true);
+
+  useEffect(() => {
+    void setNativeKeepAwake(true);
+    void startNativeConvoyService(trip.name);
+    return () => {
+      void setNativeKeepAwake(false);
+      void stopNativeConvoyService();
+    };
+  }, [trip.name]);
 
   const [snap, setSnap] = useState<SheetSnap>("peek");
   const [tab, setTab] = useState<"convoy" | "chat" | "stops">("convoy");

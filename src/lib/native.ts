@@ -1,11 +1,78 @@
 import { App } from "@capacitor/app";
-import { Capacitor } from "@capacitor/core";
+import { Capacitor, registerPlugin } from "@capacitor/core";
 import { Haptics, ImpactStyle, NotificationType } from "@capacitor/haptics";
 import { Share } from "@capacitor/share";
 import { SplashScreen } from "@capacitor/splash-screen";
 import { StatusBar, Style } from "@capacitor/status-bar";
-import { getAuthToken } from "./api";
+import { getAuthToken, hydrateNativeAuthToken } from "./api";
 import { reconnectSocket } from "./socket";
+
+type TripModeNativeBridge = {
+  setSecureToken(opts: { token: string | null }): Promise<void>;
+  getSecureToken(): Promise<{ token: string | null }>;
+  setKeepAwake(opts: { enabled: boolean }): Promise<void>;
+  ensureCameraPermission(): Promise<{ granted: boolean }>;
+  startConvoyService(opts: { tripName?: string }): Promise<void>;
+  stopConvoyService(): Promise<void>;
+};
+
+const TripModeNative = registerPlugin<TripModeNativeBridge>("TripModeNative");
+
+export async function getNativeSecureToken(): Promise<string | null> {
+  if (!isNativePlatform()) return null;
+  try {
+    const res = await TripModeNative.getSecureToken();
+    return res?.token ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function setNativeSecureToken(token: string | null): Promise<void> {
+  if (!isNativePlatform()) return;
+  try {
+    await TripModeNative.setSecureToken({ token });
+  } catch {
+    // ignore native bridge failures
+  }
+}
+
+export async function setNativeKeepAwake(enabled: boolean): Promise<void> {
+  if (!isNativePlatform()) return;
+  try {
+    await TripModeNative.setKeepAwake({ enabled });
+  } catch {
+    // ignore
+  }
+}
+
+export async function ensureNativeCameraPermission(): Promise<boolean> {
+  if (!isNativePlatform()) return true;
+  try {
+    const res = await TripModeNative.ensureCameraPermission();
+    return Boolean(res?.granted);
+  } catch {
+    return true;
+  }
+}
+
+export async function startNativeConvoyService(tripName?: string): Promise<void> {
+  if (!isNativePlatform()) return;
+  try {
+    await TripModeNative.startConvoyService({ tripName: tripName ?? "" });
+  } catch {
+    // ignore
+  }
+}
+
+export async function stopNativeConvoyService(): Promise<void> {
+  if (!isNativePlatform()) return;
+  try {
+    await TripModeNative.stopConvoyService();
+  } catch {
+    // ignore
+  }
+}
 
 export function isNativePlatform(): boolean {
   try {
@@ -131,6 +198,8 @@ let initialized = false;
 export function initNativeApp(onDeepLink: (route: string) => void): void {
   if (initialized || !isNativePlatform()) return;
   initialized = true;
+
+  void hydrateNativeAuthToken();
 
   const initialDark =
     typeof document !== "undefined" && document.documentElement.classList.contains("dark");

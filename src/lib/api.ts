@@ -1,8 +1,11 @@
 import { Capacitor } from "@capacitor/core";
+import { getNativeSecureToken, setNativeSecureToken } from "./native";
 
 const TOKEN_KEY = "tripmode.authToken";
 const API_OVERRIDE_KEY = "tripmode.apiUrl";
 const DEFAULT_REMOTE_API = "https://tripmode-fsd.onrender.com";
+
+let nativeTokenMemory: string | null = null;
 
 export class ApiError extends Error {
   status: number;
@@ -25,7 +28,8 @@ export function isNativeApp(): boolean {
 }
 
 export function getApiBase(): string {
-  if (typeof window !== "undefined" && isNativeApp()) {
+  const isDev = typeof import.meta !== "undefined" && Boolean(import.meta.env?.DEV);
+  if (typeof window !== "undefined" && isNativeApp() && isDev) {
     try {
       const override = localStorage.getItem(API_OVERRIDE_KEY);
       if (override) return override.trim().replace(/\/$/, "");
@@ -45,7 +49,8 @@ export function getApiBase(): string {
 }
 
 export function setApiBaseOverride(url: string): void {
-  if (typeof window === "undefined") return;
+  const isDev = typeof import.meta !== "undefined" && Boolean(import.meta.env?.DEV);
+  if (typeof window === "undefined" || !isDev) return;
   try {
     const clean = url.trim().replace(/\/$/, "");
     if (!clean) {
@@ -83,8 +88,41 @@ export function getPublicWebBase(): string {
   return DEFAULT_REMOTE_API;
 }
 
+export async function hydrateNativeAuthToken(): Promise<void> {
+  if (!isNativeApp()) return;
+  const secure = await getNativeSecureToken();
+  if (secure) {
+    nativeTokenMemory = secure;
+    try {
+      localStorage.removeItem(TOKEN_KEY);
+    } catch {
+      // ignore
+    }
+    return;
+  }
+  // Migrate any legacy plaintext token into Android Keystore-backed storage
+  try {
+    const legacy = localStorage.getItem(TOKEN_KEY);
+    if (legacy) {
+      nativeTokenMemory = legacy;
+      await setNativeSecureToken(legacy);
+      localStorage.removeItem(TOKEN_KEY);
+    }
+  } catch {
+    // ignore
+  }
+}
+
 export function getAuthToken(): string | null {
   if (typeof window === "undefined") return null;
+  if (isNativeApp()) {
+    if (nativeTokenMemory) return nativeTokenMemory;
+    try {
+      return sessionStorage.getItem(TOKEN_KEY) ?? localStorage.getItem(TOKEN_KEY);
+    } catch {
+      return null;
+    }
+  }
   try {
     return sessionStorage.getItem(TOKEN_KEY) ?? localStorage.getItem(TOKEN_KEY);
   } catch {
@@ -94,6 +132,19 @@ export function getAuthToken(): string | null {
 
 export function setAuthToken(token: string | null, sessionOnly = false): void {
   if (typeof window === "undefined") return;
+  if (isNativeApp()) {
+    nativeTokenMemory = sessionOnly ? null : token;
+    if (!sessionOnly) {
+      void setNativeSecureToken(token);
+      try {
+        localStorage.removeItem(TOKEN_KEY);
+        sessionStorage.removeItem(TOKEN_KEY);
+      } catch {
+        // ignore
+      }
+      return;
+    }
+  }
   try {
     if (!token) {
       sessionStorage.removeItem(TOKEN_KEY);

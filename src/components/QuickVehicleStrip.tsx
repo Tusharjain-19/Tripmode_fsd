@@ -92,7 +92,11 @@ export function QuickVehicleStrip({
           <span className="text-[11px] font-medium text-on-surface-muted shrink-0">
             {getColourName(activeColour)}
           </span>
-          <div role="radiogroup" aria-label="Vehicle colour" className="flex items-center gap-1.5">
+          <div
+            role="radiogroup"
+            aria-label="Vehicle colour"
+            className="flex flex-wrap items-center"
+          >
             {COLOURS.map((c) => {
               const selected = activeColour.toLowerCase() === c.hex.toLowerCase();
               return (
@@ -106,14 +110,18 @@ export function QuickVehicleStrip({
                     void hapticTap("light");
                     onChange({ avatarId: value.avatarId, colour: c.hex });
                   }}
-                  style={{ backgroundColor: c.hex }}
-                  className={cn(
-                    "h-6 w-6 rounded-full border cursor-pointer transition-transform",
-                    selected
-                      ? "ring-2 ring-offset-2 ring-primary scale-110 border-on-surface"
-                      : "border-outline",
-                  )}
-                />
+                  className="flex h-10 w-9 items-center justify-center rounded-full cursor-pointer"
+                >
+                  <span
+                    style={{ backgroundColor: c.hex }}
+                    className={cn(
+                      "h-6 w-6 rounded-full border transition-transform block",
+                      selected
+                        ? "ring-2 ring-offset-2 ring-primary scale-110 border-on-surface"
+                        : "border-outline",
+                    )}
+                  />
+                </button>
               );
             })}
           </div>

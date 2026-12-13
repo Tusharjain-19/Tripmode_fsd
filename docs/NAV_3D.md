@@ -7,33 +7,34 @@
 
 ## 0. Reality Check (read first)
 
-| Want | Reality | What we do |
-|---|---|---|
-| Google's exact 3D cars | Google's assets are proprietary; you can't copy them | Free **CC0 / CC-BY glTF models** (Kenney.nl, Quaternius, Poly Pizza). Check each model's license and keep a `CREDITS.md` |
-| 3D cars on the map | MapLibre has no built-in 3D marker | **three.js custom layer** inside MapLibre (official MapLibre pattern for 3D models) |
-| Google turn-by-turn data | Google Directions API costs money | **OSRM** `steps=true` gives maneuvers; `osrm-text-instructions` turns them into English text |
-| Voice guidance | Google voice is theirs | Browser **Web Speech API** (`speechSynthesis`), free, works offline-ish on Android Chrome |
-| Speed limits, live traffic, "17 min slower" with traffic | Needs paid traffic data | Show alternative route deltas based on **OSRM duration only** (no live traffic). Label honestly |
-| Works on every phone | 3D on a cheap phone at 60 km/h drains battery and lags | **Auto fallback to 2D** sprite markers on weak devices or zoomed-out views |
+| Want                                                     | Reality                                                | What we do                                                                                                               |
+| -------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| Google's exact 3D cars                                   | Google's assets are proprietary; you can't copy them   | Free **CC0 / CC-BY glTF models** (Kenney.nl, Quaternius, Poly Pizza). Check each model's license and keep a `CREDITS.md` |
+| 3D cars on the map                                       | MapLibre has no built-in 3D marker                     | **three.js custom layer** inside MapLibre (official MapLibre pattern for 3D models)                                      |
+| Google turn-by-turn data                                 | Google Directions API costs money                      | **OSRM** `steps=true` gives maneuvers; `osrm-text-instructions` turns them into English text                             |
+| Voice guidance                                           | Google voice is theirs                                 | Browser **Web Speech API** (`speechSynthesis`), free, works offline-ish on Android Chrome                                |
+| Speed limits, live traffic, "17 min slower" with traffic | Needs paid traffic data                                | Show alternative route deltas based on **OSRM duration only** (no live traffic). Label honestly                          |
+| Works on every phone                                     | 3D on a cheap phone at 60 km/h drains battery and lags | **Auto fallback to 2D** sprite markers on weak devices or zoomed-out views                                               |
 
 ---
 
 ## 1. Feature List
 
 ### 1.1 Avatar Picker (like screenshot 1 & 2)
+
 - Bottom sheet titled **"Choose driving avatar"** with close (X).
 - Horizontal **snap carousel** of avatars; selected one sits centred on a glowing ground ring.
 - Avatars (v1 — 7 total):
-  | id | Type | Notes |
-  |---|---|---|
-  | `puck` | Navigation arrow puck (default, like Google's blue arrow) | No 3D model; flat disc + arrow |
-  | `hatch` | Hatchback (Swift-type) | car |
-  | `sedan` | Sedan | car |
-  | `suv` | SUV (Creta-type) | car |
-  | `pickup` | Pickup / off-roader | car |
-  | `sport` | Sports car | car |
-  | `scooter` | Scooter (Activa-type) | bike |
-  | `motorbike` | Motorbike | bike |
+  | id          | Type                                                      | Notes                          |
+  | ----------- | --------------------------------------------------------- | ------------------------------ |
+  | `puck`      | Navigation arrow puck (default, like Google's blue arrow) | No 3D model; flat disc + arrow |
+  | `hatch`     | Hatchback (Swift-type)                                    | car                            |
+  | `sedan`     | Sedan                                                     | car                            |
+  | `suv`       | SUV (Creta-type)                                          | car                            |
+  | `pickup`    | Pickup / off-roader                                       | car                            |
+  | `sport`     | Sports car                                                | car                            |
+  | `scooter`   | Scooter (Activa-type)                                     | bike                           |
+  | `motorbike` | Motorbike                                                 | bike                           |
 - **Colour** label + name below (e.g. "Colour · Sky blue"), 8 swatches in 2 rows of 4:
   White `#F5F5F5` · Black `#1A1A1A` · Grey `#7B8A96` · Red `#F0444F` · Sky blue `#1E9BFF` · Yellow `#FFD000` · Teal `#007C89` · Purple `#B046C8`.
 - `puck` shows only one colour row (Blue default) — same as Google.
@@ -43,6 +44,7 @@
 - `vehicleType` (car/bike) is derived from the avatar.
 
 ### 1.2 3D Vehicles on the Map (screenshot 3)
+
 - Every convoy member rendered as their chosen 3D model in their chosen colour.
 - Model sits on a **ground ring** (flat ellipse under the vehicle). Ring colour = **convoy status** (In formation green, Drifting amber, Separated red, Leading blue, Arrived grey). This reuses Google's ring idea to carry our convoy info.
 - **Name pill** floating above each vehicle (not over your own): `Rahul · −0.8 km`, white text on member status colour, rounded.
@@ -52,6 +54,7 @@
 - Real-world scale is too small to see; use **zoom-compensated scale**: model length ≈ 36 px on screen regardless of zoom between z14–z19.
 
 ### 1.3 Turn-by-Turn Navigation
+
 - **Maneuver banner** (top, screenshot 3): dark teal `#0B5D56` card, radius 16 px.
   - Big maneuver arrow icon (left), distance to maneuver (`200 m`), street name bold (`5th Main Rd`), "towards …" when the step has a destination name.
   - **"Then ↰"** sub-chip under it when the next-next maneuver is < 300 m after the current one.
@@ -70,12 +73,14 @@
 - **Left/bottom buttons**: **Re-centre** pill (appears only after user pans), **Report** pill → opens quick alerts (Slow down, Need fuel, Break, Food stop, Wait for me, Hazard, Police).
 
 ### 1.4 Camera (driving mode)
+
 - Pitch **60°**, zoom 17 in city (< 40 km/h), zoom smoothly to 15.5 at highway speeds.
 - Bearing = smoothed heading (heading-up). Vehicle placed in the **lower third** of the screen (`padding: { top: screenHeight * 0.45 }`).
 - Camera updates via `easeTo` with duration = time since last fix (continuous glide).
 - Overview mode (tap ETA bar): pitch 0, north-up, fit all convoy vehicles + destination.
 
 ### 1.5 3D Buildings
+
 - At zoom ≥ 15 add a `fill-extrusion` layer from the vector tiles' `building` source layer (OpenFreeMap uses the OpenMapTiles schema, which has `render_height`). Colour dark `#2A3550` at 0.8 opacity in night style. Disable on weak devices.
 
 ---
@@ -83,12 +88,14 @@
 ## 2. Technical Design
 
 ### 2.1 Packages
+
 ```bash
 npm i three osrm-text-instructions
 npm i -D @gltf-transform/cli
 ```
 
 ### 2.2 Model Pipeline (one-time, done by you in Blender — free)
+
 1. Download CC0 models (Kenney "Car Kit", Quaternius vehicle packs, Poly Pizza). Record source + license in `CREDITS.md`.
 2. In Blender for each model:
    - Front faces **+Y (north)**, wheels touching Z=0, origin at centre of the base.
@@ -99,6 +106,7 @@ npm i -D @gltf-transform/cli
 4. Render thumbnails (512×384 transparent PNG, 3/4 front view) → `public/avatars/<id>.png`. Can be produced by a small `/dev/thumbs` page that renders each model in three.js and downloads PNGs.
 
 Files:
+
 ```
 public/models/{hatch,sedan,suv,pickup,sport,scooter,motorbike}.glb
 public/avatars/{puck,hatch,sedan,suv,pickup,sport,scooter,motorbike}.png
@@ -106,7 +114,9 @@ src/lib/avatars.ts           # AVATARS list, COLOURS list, getAvatar(id)
 ```
 
 ### 2.3 Vehicle Layer (`src/components/map/VehicleLayer3D.ts`)
+
 Implements MapLibre `CustomLayerInterface` with **one** three.js scene/renderer sharing MapLibre's WebGL context.
+
 ```ts
 interface VehicleState {
   id: string; avatar: AvatarId; colour: string;
@@ -122,7 +132,9 @@ class VehicleLayer3D implements CustomLayerInterface {
   setQuality('high'|'low')
 }
 ```
+
 Rules:
+
 - Load each `.glb` **once** with `GLTFLoader` (+ `MeshoptDecoder`), cache; clone per vehicle with `SkeletonUtils.clone` and **clone the `Body` material** before setting `color` (otherwise all vehicles share one colour).
 - Position: `maplibregl.MercatorCoordinate.fromLngLat([lng,lat], 0)`; scale = `coord.meterInMercatorCoordinateUnits() * zoomCompensation`.
 - Rotation: `rotation.z = -headingRad` (after the standard X-up rotation from the MapLibre example). Interpolate angle the **short way** (−180..180 wrap).
@@ -133,53 +145,68 @@ Rules:
 - Dispose geometries/materials on `remove()` and `onRemove()`.
 
 ### 2.4 2D Fallback (`VehicleLayer2D`)
+
 Top-down SVG sprite of the same avatar type, tinted, rotated, same ground ring + pill. Used when:
+
 - WebGL2 unavailable, or
 - `navigator.hardwareConcurrency <= 4` **and** `navigator.deviceMemory <= 4`, or
 - measured FPS < 25 for 5 s (auto-downgrade, toast "Switched to lite map for smoother driving"), or
 - zoom < 13 (3D vehicles become dots anyway).
-User override in settings: **3D vehicles: Auto / On / Off**.
+  User override in settings: **3D vehicles: Auto / On / Off**.
 
 ### 2.5 Snap-to-Road (heading + jitter fix)
-GPS heading is garbage below ~10 km/h. Before rendering *your own* vehicle and before computing nav progress:
+
+GPS heading is garbage below ~10 km/h. Before rendering _your own_ vehicle and before computing nav progress:
+
 - Project fix onto active route (`@turf/nearest-point-on-line`). If within 30 m → render at the **snapped point** with heading = route bearing at that point.
 - Else render raw fix, heading = bearing from previous fix if moved > 5 m, otherwise keep last heading.
-Other members' vehicles: server already sends `alongKm`; client snaps them to the agreed route the same way if within 30 m.
+  Other members' vehicles: server already sends `alongKm`; client snaps them to the agreed route the same way if within 30 m.
 
 ### 2.6 Navigation Engine (`src/lib/navigation.ts`)
+
 Pure TypeScript, no React, fully unit-tested.
+
 ```ts
-type Step = { maneuver: { type, modifier?, location: [lng,lat], bearing_after },
-              name: string, distance: number, duration: number, geometry: LineString, intersections };
+type Step = {
+  maneuver: { type; modifier?; location: [lng, lat]; bearing_after };
+  name: string;
+  distance: number;
+  duration: number;
+  geometry: LineString;
+  intersections;
+};
 class NavigationEngine {
-  constructor(route: { geometry, legs: [{ steps: Step[] }], distance, duration })
-  update(fix): NavState
+  constructor(route: { geometry; legs: [{ steps: Step[] }]; distance; duration });
+  update(fix): NavState;
 }
 type NavState = {
   stepIndex: number;
   distanceToManeuverM: number;
-  instruction: string;           // from osrm-text-instructions
-  nextInstruction?: string;      // for "Then" chip (if next step < 300 m)
-  icon: ManeuverIcon;            // turn-left, turn-slight-right, uturn, roundabout-3, merge, fork-left, arrive...
+  instruction: string; // from osrm-text-instructions
+  nextInstruction?: string; // for "Then" chip (if next step < 300 m)
+  icon: ManeuverIcon; // turn-left, turn-slight-right, uturn, roundabout-3, merge, fork-left, arrive...
   remainingDistanceM: number;
-  remainingDurationS: number;    // scale route duration by remaining fraction, adjust with current avg speed
+  remainingDurationS: number; // scale route duration by remaining fraction, adjust with current avg speed
   eta: Date;
   offRoute: boolean;
   arrived: boolean;
-  announce?: string;             // set once per threshold crossing → spoken by voice module
+  announce?: string; // set once per threshold crossing → spoken by voice module
 };
 ```
+
 - Step progression: advance when the fix's along-route distance passes the next maneuver's along-route distance minus 10 m.
 - Announcement thresholds from §1.3; each threshold fires **once per step**.
 - Maneuver icons: map OSRM `type`+`modifier` to Material Symbols (`turn_left`, `turn_right`, `turn_slight_left`, `u_turn_left`, `roundabout_left`, `merge`, `fork_right`, `straight`, `flag`). Mirror for left-hand traffic is not needed — OSRM gives correct modifiers for India.
 
 ### 2.7 Voice (`src/lib/voice.ts`)
+
 - `speechSynthesis.speak(new SpeechSynthesisUtterance(text))` with voice preference `en-IN` → any `en-*`.
 - Queue with priority: SOS > maneuver > convoy event. Cancel stale maneuver lines when a newer one arrives.
 - Unlock on first user tap (mobile browsers block speech before a gesture).
 - Mute state persisted in `localStorage`.
 
 ### 2.8 Backend Changes
+
 - `GET /api/geo/route` → add `steps=true&annotations=duration,distance` to the OSRM call; return `legs[].steps` (trim unused fields to keep payload small).
 - New `GET /api/geo/reroute?from=lng,lat&to=lng,lat` (same as route, no alternatives, tighter rate limit 2/min per user).
 - Member schema: replace `vehicleType`/`color` with
@@ -193,6 +220,7 @@ type NavState = {
 - Store trip's agreed route **with steps** so every member navigates the same agreed route.
 
 ### 2.9 Live Trip Page Layout (updated)
+
 ```text
 ┌───────────────────────────────────────┐
 │ ┌───────────────────────────────────┐ │
@@ -212,9 +240,11 @@ type NavState = {
 │ ✕    1 hr 24 min  ·  212 km · 6:32 pm  👥│ ← trip bar; drag up = Convoy/Chat/Stops sheet
 └───────────────────────────────────────┘
 ```
+
 Dark/night style by default while navigating (auto by local time 18:00–06:00 or system theme).
 
 ### 2.10 Performance Budget
+
 - Initial JS for `/trip` ≤ 450 KB gz (three.js lazy-loaded only when 3D is on).
 - All models fetched in parallel after lobby → `/trip` transition; show 2D until loaded, then swap.
 - Render loop idle when nothing moves. Target 30+ FPS on a mid-range Android.

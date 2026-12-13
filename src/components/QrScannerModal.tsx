@@ -1,5 +1,6 @@
 import jsQR from "jsqr";
 import { useEffect, useRef, useState } from "react";
+import { ensureNativeCameraPermission } from "@/lib/native";
 import { Button, Icon, Input, Modal } from "./UI";
 
 /** Extract invite code from either a full /join/<CODE> URL or a plain room code. */
@@ -61,25 +62,32 @@ export function QrScannerModal({
     if (!navigator.mediaDevices?.getUserMedia) {
       setCamError("Camera scanning requires HTTPS or localhost. Enter the room code below.");
     } else {
-      navigator.mediaDevices
-        .getUserMedia({ video: { facingMode: "environment" } })
-        .then((s) => {
-          if (stopped) {
-            s.getTracks().forEach((t) => t.stop());
-            return;
-          }
-          stream = s;
-          if (videoRef.current) {
-            videoRef.current.srcObject = s;
-            void videoRef.current.play().catch(() => {
-              setCamError("Camera preview could not start. Enter code manually below.");
-            });
-            rafId = requestAnimationFrame(scanFrame);
-          }
-        })
-        .catch(() => {
-          setCamError("Camera permission denied or unavailable. Enter code manually below.");
-        });
+      void ensureNativeCameraPermission().then((granted) => {
+        if (stopped) return;
+        if (!granted) {
+          setCamError("Camera permission denied. Enter the room code manually below.");
+          return;
+        }
+        navigator.mediaDevices
+          .getUserMedia({ video: { facingMode: "environment" } })
+          .then((s) => {
+            if (stopped) {
+              s.getTracks().forEach((t) => t.stop());
+              return;
+            }
+            stream = s;
+            if (videoRef.current) {
+              videoRef.current.srcObject = s;
+              void videoRef.current.play().catch(() => {
+                setCamError("Camera preview could not start. Enter code manually below.");
+              });
+              rafId = requestAnimationFrame(scanFrame);
+            }
+          })
+          .catch(() => {
+            setCamError("Camera permission denied or unavailable. Enter code manually below.");
+          });
+      });
     }
 
     return () => {

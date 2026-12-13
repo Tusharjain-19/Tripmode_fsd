@@ -23,7 +23,7 @@ authRouter.use(authLimiter);
 authRouter.post("/guest", (_req, res) => {
   const userId = `g_${generateGuestId()}`;
   const user = { id: userId, email: null, isAnonymous: true, isAdmin: false };
-  const token = signToken({ sub: userId, role: "guest", isAnonymous: true, isAdmin: false }, "30d");
+  const token = signToken({ sub: userId, role: "guest", isAnonymous: true, isAdmin: false }, "24h");
   res.json({ token, userId, user });
 });
 

@@ -31,6 +31,10 @@ const AdminPage = lazyRetry(
   () => import("./pages/AdminPage").then((m) => ({ default: m.AdminPage })),
   "admin",
 );
+const PrivacyPage = lazyRetry(
+  () => import("./pages/PrivacyPage").then((m) => ({ default: m.PrivacyPage })),
+  "privacy",
+);
 
 function Lazy({ children }: { children: ReactNode }) {
   return <Suspense fallback={<LoadingScreen message="Loading page..." />}>{children}</Suspense>;
@@ -152,6 +156,14 @@ export const routes: RouteObject[] = [
         element: (
           <Lazy>
             <AdminPage />
+          </Lazy>
+        ),
+      },
+      {
+        path: "privacy",
+        element: (
+          <Lazy>
+            <PrivacyPage />
           </Lazy>
         ),
       },

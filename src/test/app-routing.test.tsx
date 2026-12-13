@@ -18,6 +18,7 @@ describe("App routing", () => {
       "/trip/trip-1",
       "/summary",
       "/admin",
+      "/privacy",
       "/join/ABC12345",
     ]) {
       const matches = matchRoutes(routes, path);

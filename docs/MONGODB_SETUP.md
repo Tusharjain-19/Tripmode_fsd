@@ -2,13 +2,13 @@
 
 Goal: Trip Mode running online for **₹0**.
 
-| Part | Free service |
-|---|---|
-| Database | MongoDB Atlas **M0 free cluster** (512 MB) |
-| Backend (Express + Socket.IO) | Render free Web Service |
-| Frontend (Vite build) | Vercel or Netlify free |
-| Map tiles | OpenFreeMap (no key) |
-| Search / routing | Photon + OSRM demo (via backend proxy) |
+| Part                          | Free service                               |
+| ----------------------------- | ------------------------------------------ |
+| Database                      | MongoDB Atlas **M0 free cluster** (512 MB) |
+| Backend (Express + Socket.IO) | Render free Web Service                    |
+| Frontend (Vite build)         | Vercel or Netlify free                     |
+| Map tiles                     | OpenFreeMap (no key)                       |
+| Search / routing              | Photon + OSRM demo (via backend proxy)     |
 
 Free-tier limits change — check each provider's pricing page before relying on numbers here.
 
@@ -55,11 +55,13 @@ Free-tier limits change — check each provider's pricing page before relying on
 ## Part C — Connect the Backend
 
 ### C1. `.env` in project root
+
 ```env
 MONGODB_URI=mongodb+srv://tripmode_app:YOURPASS@tripmode-cluster.xxxxx.mongodb.net/tripmode?retryWrites=true&w=majority
 ```
 
 ### C2. `.gitignore` (do this BEFORE your first commit)
+
 ```
 node_modules
 dist
@@ -67,56 +69,65 @@ dist
 .env.*
 !.env.example
 ```
+
 Commit a `.env.example` with fake values so teammates know which keys exist.
 
 ### C3. Connection code (`server/store.js`)
+
 ```js
-import mongoose from 'mongoose';
-import { config } from './config.js';
-import { createMongoStore } from './store/mongoStore.js';
-import { createMemoryStore } from './store/memoryStore.js';
+import mongoose from "mongoose";
+import { config } from "./config.js";
+import { createMongoStore } from "./store/mongoStore.js";
+import { createMemoryStore } from "./store/memoryStore.js";
 
 export let store;
 export let storeKind;
 
 export async function initStore() {
   if (!config.MONGODB_URI) {
-    if (config.NODE_ENV === 'production') throw new Error('MONGODB_URI required in production');
-    console.warn('⚠ Using IN-MEMORY store — data resets on restart');
-    store = createMemoryStore(); storeKind = 'memory'; return;
+    if (config.NODE_ENV === "production") throw new Error("MONGODB_URI required in production");
+    console.warn("⚠ Using IN-MEMORY store — data resets on restart");
+    store = createMemoryStore();
+    storeKind = "memory";
+    return;
   }
-  mongoose.set('strictQuery', true);
+  mongoose.set("strictQuery", true);
   await mongoose.connect(config.MONGODB_URI, { serverSelectionTimeoutMS: 10000 });
-  console.log('✅ MongoDB connected:', mongoose.connection.name);
-  await mongoose.syncIndexes();            // creates unique + TTL indexes from schemas
-  store = createMongoStore(); storeKind = 'mongo';
+  console.log("✅ MongoDB connected:", mongoose.connection.name);
+  await mongoose.syncIndexes(); // creates unique + TTL indexes from schemas
+  store = createMongoStore();
+  storeKind = "mongo";
 }
 ```
+
 In `server/index.js`: `await initStore();` **before** `httpServer.listen(...)`.
 
 ### C4. Test it
+
 ```bash
 npm run dev
 curl http://localhost:5000/api/health
 # → {"ok":true,"db":"mongo"}
 ```
+
 Then create a trip from the UI and open Atlas → **Database → Browse Collections** → `tripmode` → `trips`. Your document is there.
 
 ### C5. Optional: MongoDB Compass (desktop GUI, free)
+
 Download Compass → paste the same connection string → browse/edit documents, view indexes. Useful to confirm `trippositions` empties after ending a trip.
 
 ---
 
 ## Part D — Common Errors
 
-| Error | Cause | Fix |
-|---|---|---|
-| `bad auth : authentication failed` | Wrong DB username/password, or used Atlas login | Reset password in Database Access; check URL-encoding |
-| `MongooseServerSelectionError ... whitelist` / timeout | Your IP not allowed | Network Access → add current IP (home Wi-Fi IP changes!) |
+| Error                                                    | Cause                                                   | Fix                                                                                                                |
+| -------------------------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `bad auth : authentication failed`                       | Wrong DB username/password, or used Atlas login         | Reset password in Database Access; check URL-encoding                                                              |
+| `MongooseServerSelectionError ... whitelist` / timeout   | Your IP not allowed                                     | Network Access → add current IP (home Wi-Fi IP changes!)                                                           |
 | `querySrv ENOTFOUND` / `ECONNREFUSED` on `_mongodb._tcp` | DNS can't resolve SRV records (some ISPs/college Wi-Fi) | Set DNS to 8.8.8.8 or 1.1.1.1, or use mobile hotspot; or use the "standard connection string" (non-srv) from Atlas |
-| Data goes into `test` database | DB name missing in URI | Add `/tripmode` before `?` |
-| `E11000 duplicate key` | Unique index hit (e.g., invite code) | Expected — retry logic handles it |
-| Works locally, fails on Render | Env var not set on Render, or `0.0.0.0/0` not added | Add `MONGODB_URI` in Render → Environment |
+| Data goes into `test` database                           | DB name missing in URI                                  | Add `/tripmode` before `?`                                                                                         |
+| `E11000 duplicate key`                                   | Unique index hit (e.g., invite code)                    | Expected — retry logic handles it                                                                                  |
+| Works locally, fails on Render                           | Env var not set on Render, or `0.0.0.0/0` not added     | Add `MONGODB_URI` in Render → Environment                                                                          |
 
 ---
 
@@ -133,15 +144,18 @@ Download Compass → paste the same connection string → browse/edit documents,
 ## Part F — Deploy Free
 
 ### F1. Push to GitHub
+
 ```bash
 git init && git add . && git commit -m "Trip Mode v1"
 git branch -M main
 git remote add origin https://github.com/<you>/tripmode.git
 git push -u origin main
 ```
+
 Check GitHub: `.env` must **not** appear.
 
 ### F2. Backend → Render
+
 1. render.com → sign in with GitHub → **New → Web Service** → select repo.
 2. Settings:
    - Runtime: Node · Region: Singapore (closest to India)
@@ -156,6 +170,7 @@ Check GitHub: `.env` must **not** appear.
 ⚠ Render free services **sleep after ~15 min idle**; first request then takes up to ~1 minute to wake. Before a demo, open `/api/health` once to wake it. WebSockets work on the free tier.
 
 ### F3. Frontend → Vercel
+
 1. vercel.com → sign in with GitHub → **Add New Project** → select repo.
 2. Framework: **Vite**. Build: `npm run build`. Output: `dist`.
 3. Env var: `VITE_API_URL=https://tripmode-api.onrender.com`
@@ -166,6 +181,7 @@ Check GitHub: `.env` must **not** appear.
 5. Deploy → copy URL, then put it in Render's `CLIENT_ORIGIN` and redeploy backend.
 
 ### F4. Final smoke test (2 phones)
+
 1. Phone A: open Vercel URL → Start a Convoy → create.
 2. Phone B: scan QR / enter code → join.
 3. Start → both phones see each other moving (walk around or use Demo mode).
@@ -174,5 +190,6 @@ Check GitHub: `.env` must **not** appear.
 ---
 
 ## Part G — Total Cost
+
 Atlas M0 ₹0 · Render free ₹0 · Vercel Hobby ₹0 · OpenFreeMap ₹0 · Photon/OSRM demo ₹0 · Cloudflare quick tunnel ₹0.
 Upgrade only if real users arrive: first paid thing should be the backend (no sleep), not the database.
