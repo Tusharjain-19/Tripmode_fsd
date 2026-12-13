@@ -2,6 +2,7 @@ import { Capacitor } from "@capacitor/core";
 
 const TOKEN_KEY = "tripmode.authToken";
 const API_OVERRIDE_KEY = "tripmode.apiUrl";
+const DEFAULT_REMOTE_API = "https://tripmode-fsd.onrender.com";
 
 export class ApiError extends Error {
   status: number;
@@ -34,6 +35,11 @@ export function getApiBase(): string {
   }
   if (typeof import.meta !== "undefined" && import.meta.env?.["VITE_API_URL"]) {
     return String(import.meta.env["VITE_API_URL"]).replace(/\/$/, "");
+  }
+  if (typeof window !== "undefined") {
+    if (isNativeApp() || window.location.hostname.endsWith(".vercel.app")) {
+      return DEFAULT_REMOTE_API;
+    }
   }
   return "";
 }
@@ -74,7 +80,7 @@ export function getPublicWebBase(): string {
   ) {
     return apiBase;
   }
-  return "https://tripmode-orcin.vercel.app";
+  return DEFAULT_REMOTE_API;
 }
 
 export function getAuthToken(): string | null {

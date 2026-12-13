@@ -88,7 +88,7 @@ export function createApp() {
       ]);
     }
     if (fs.existsSync(publicAssetLinks)) {
-      return res.type("application/json").sendFile(publicAssetLinks);
+      return res.type("application/json").sendFile(publicAssetLinks, { dotfiles: "allow" });
     }
     return res.status(404).json({ error: "assetlinks.json not configured" });
   });
