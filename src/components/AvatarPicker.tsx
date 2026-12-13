@@ -7,6 +7,7 @@ import {
   getColourName,
   type AvatarId,
 } from "@/lib/avatars";
+import { hapticTap } from "@/lib/native";
 import { cn } from "@/lib/utils";
 import { Button, Icon } from "./UI";
 
@@ -230,7 +231,7 @@ function LiveAvatarPreview3D({ avatarId, colour }: { avatarId: AvatarId; colour:
       onPointerCancel={() => {
         dragRef.current.active = false;
       }}
-      className="h-[160px] w-full flex items-center justify-center touch-pan-y cursor-grab active:cursor-grabbing"
+      className="h-[128px] sm:h-[160px] w-full flex items-center justify-center touch-pan-y cursor-grab active:cursor-grabbing"
       aria-label={`3D preview of ${getAvatar(avatarId).label}. Drag to rotate.`}
     />
   );
@@ -280,7 +281,7 @@ export function AvatarPicker({
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-scrim p-0 sm:p-4"
+      className="fixed inset-0 z-[95] flex items-end sm:items-center justify-center bg-scrim p-0 sm:p-4"
       onClick={onClose}
     >
       <div
@@ -288,13 +289,16 @@ export function AvatarPicker({
         aria-modal="true"
         aria-label="Choose driving avatar"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[440px] rounded-t-[20px] sm:rounded-[20px] bg-surface p-5 pb-[max(env(safe-area-inset-bottom),20px)] shadow-3 space-y-4"
+        className="w-full max-w-[440px] max-h-[90dvh] flex flex-col overflow-hidden rounded-t-[20px] sm:rounded-[20px] bg-surface shadow-3"
       >
-        <div className="flex items-center justify-between">
-          <h2 className="text-[20px] font-medium text-on-surface">Choose driving avatar</h2>
+        {/* Pinned Header */}
+        <div className="flex items-center justify-between px-5 pt-4 pb-3 border-b border-outline/60 shrink-0">
+          <h2 className="text-[18px] sm:text-[20px] font-medium text-on-surface">
+            Choose driving avatar
+          </h2>
           <button
             type="button"
-            aria-label="Close avatar picker"
+            aria-label="Close dialog"
             onClick={onClose}
             className="h-10 w-10 rounded-full bg-surface-dim flex items-center justify-center hover:bg-surface-variant cursor-pointer"
           >
@@ -302,100 +306,113 @@ export function AvatarPicker({
           </button>
         </div>
 
-        {/* Live Rotating 3D Preview of Selected Avatar */}
-        <div className="rounded-[16px] bg-surface-dim/70 py-1">
-          <LiveAvatarPreview3D avatarId={avatarId} colour={activeColour} />
-          <div className="text-center pb-2 text-[14px] font-medium text-on-surface">
-            {getAvatar(avatarId).label}
-          </div>
-        </div>
-
-        {/* Horizontal Snap Carousel of Pre-Rendered Thumbnails */}
-        <div
-          className="flex gap-2.5 overflow-x-auto snap-x snap-mandatory no-scrollbar py-1 px-2"
-          role="listbox"
-          aria-label="Driving avatars"
-        >
-          {AVATARS.map((av) => {
-            const selected = av.id === avatarId;
-            return (
-              <button
-                key={av.id}
-                type="button"
-                role="option"
-                aria-selected={selected}
-                onClick={() => setAvatarId(av.id)}
-                className={cn(
-                  "snap-center shrink-0 flex flex-col items-center gap-1 rounded-[14px] p-2 w-20 border-2 transition-all cursor-pointer",
-                  selected
-                    ? "border-primary bg-primary-container/60 scale-105"
-                    : "border-transparent bg-surface-dim hover:bg-surface-variant",
-                )}
-              >
-                <img src={av.thumbUrl} alt={av.label} className="h-11 w-11 object-contain" />
-                <span className="text-[11px] font-medium truncate w-full text-center">
-                  {av.label}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Colour Picker (8 swatches in 2x4; puck defaults to Sky blue) */}
-        <div className="space-y-2">
-          <div className="flex items-baseline justify-between">
-            <span className="text-[14px] font-medium text-on-surface">Colour</span>
-            <span className="text-[12px] text-on-surface-muted">{getColourName(activeColour)}</span>
+        {/* Scrollable Body */}
+        <div className="flex-1 overflow-y-auto no-scrollbar px-5 py-3 space-y-3.5">
+          {/* Live Rotating 3D Preview of Selected Avatar */}
+          <div className="rounded-[16px] bg-surface-dim/70 py-1">
+            <LiveAvatarPreview3D avatarId={avatarId} colour={activeColour} />
+            <div className="text-center pb-2 text-[14px] font-medium text-on-surface">
+              {getAvatar(avatarId).label}
+            </div>
           </div>
 
+          {/* Horizontal Snap Carousel of Pre-Rendered Thumbnails */}
           <div
-            role="radiogroup"
-            aria-label="Vehicle colour"
-            className="grid grid-cols-4 gap-2.5 justify-items-center"
+            className="flex gap-2.5 overflow-x-auto snap-x snap-mandatory no-scrollbar py-1 px-1"
+            role="listbox"
+            aria-label="Driving avatars"
           >
-            {(avatarId === "puck" ? [COLOURS[4]!] : COLOURS).map((c) => {
-              const selected = activeColour.toLowerCase() === c.hex.toLowerCase();
+            {AVATARS.map((av) => {
+              const selected = av.id === avatarId;
               return (
                 <button
-                  key={c.id}
+                  key={av.id}
                   type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  aria-label={c.name}
-                  onClick={() => setColour(c.hex)}
-                  style={{ backgroundColor: c.hex }}
+                  role="option"
+                  aria-selected={selected}
+                  onClick={() => {
+                    void hapticTap("light");
+                    setAvatarId(av.id);
+                  }}
                   className={cn(
-                    "h-10 w-10 rounded-full border cursor-pointer transition-transform",
+                    "snap-center shrink-0 flex flex-col items-center gap-1 rounded-[14px] p-2 w-20 border-2 transition-all cursor-pointer",
                     selected
-                      ? "ring-2 ring-offset-2 ring-primary scale-110 border-on-surface"
-                      : "border-outline",
+                      ? "border-primary bg-primary-container/60 scale-105"
+                      : "border-transparent bg-surface-dim hover:bg-surface-variant",
                   )}
-                />
+                >
+                  <img src={av.thumbUrl} alt={av.label} className="h-10 w-10 object-contain" />
+                  <span className="text-[11px] font-medium truncate w-full text-center">
+                    {av.label}
+                  </span>
+                </button>
               );
             })}
           </div>
+
+          {/* Colour Picker (8 swatches in 2x4; puck defaults to Sky blue) */}
+          <div className="space-y-2 pb-1">
+            <div className="flex items-baseline justify-between">
+              <span className="text-[14px] font-medium text-on-surface">Colour</span>
+              <span className="text-[12px] text-on-surface-muted">
+                {getColourName(activeColour)}
+              </span>
+            </div>
+
+            <div
+              role="radiogroup"
+              aria-label="Vehicle colour"
+              className="grid grid-cols-4 gap-2.5 justify-items-center"
+            >
+              {(avatarId === "puck" ? [COLOURS[4]!] : COLOURS).map((c) => {
+                const selected = activeColour.toLowerCase() === c.hex.toLowerCase();
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    aria-label={c.name}
+                    onClick={() => {
+                      void hapticTap("light");
+                      setColour(c.hex);
+                    }}
+                    style={{ backgroundColor: c.hex }}
+                    className={cn(
+                      "h-9 w-9 sm:h-10 sm:w-10 rounded-full border cursor-pointer transition-transform",
+                      selected
+                        ? "ring-2 ring-offset-2 ring-primary scale-110 border-on-surface"
+                        : "border-outline",
+                    )}
+                  />
+                );
+              })}
+            </div>
+          </div>
         </div>
 
-        {/* Reset & Done Footer (56px rounded-full) */}
-        <div className="grid grid-cols-2 gap-3 pt-2">
+        {/* Pinned Reset & Done Footer */}
+        <div className="grid grid-cols-2 gap-3 px-5 pt-3 pb-[max(env(safe-area-inset-bottom),16px)] border-t border-outline/60 bg-surface shrink-0">
           <Button
             type="button"
             variant="tonal"
             onClick={() => {
+              void hapticTap("light");
               setAvatarId(DEFAULT_AVATAR.avatarId);
               setColour(DEFAULT_AVATAR.colour);
             }}
-            className="h-14 w-full"
+            className="h-12 w-full"
           >
             Reset
           </Button>
           <button
             type="button"
             onClick={() => {
+              void hapticTap("success");
               onDone({ avatarId, colour: activeColour });
               onClose();
             }}
-            className="h-14 w-full rounded-full bg-primary text-on-primary font-semibold text-[15px] hover:bg-primary-hover active:scale-[0.98] cursor-pointer shadow-1"
+            className="h-12 w-full rounded-full bg-primary text-on-primary font-semibold text-[15px] hover:bg-primary-hover active:scale-[0.98] cursor-pointer shadow-1"
           >
             Done
           </button>

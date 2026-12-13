@@ -2,9 +2,10 @@ import { Suspense, useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { BottomSheet, type SheetSnap } from "@/components/BottomSheet";
 import { ConvoyMap, type CameraMode, type PreviewPin } from "@/components/ConvoyMap";
+import { QuickVehicleStrip } from "@/components/QuickVehicleStrip";
 import { Button, Icon, Input, RequireAuth, Segmented } from "@/components/UI";
 import type { Session } from "@/lib/auth";
-import { DEFAULT_AVATAR, getAvatar, getColourName, type AvatarId } from "@/lib/avatars";
+import { DEFAULT_AVATAR, getAvatar, type AvatarId } from "@/lib/avatars";
 import {
   fetchMultiStopRoutes,
   matchOfflinePlaces,
@@ -969,35 +970,11 @@ function CreateInner({ session }: { session: Session }) {
                 onChange={(e) => setVehicleLabel(e.target.value)}
               />
 
-              <div className="rounded-[12px] border border-outline bg-surface-dim p-3.5 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <img
-                    src={getAvatar(avatar.avatarId).thumbUrl}
-                    alt={getAvatar(avatar.avatarId).label}
-                    className="h-12 w-12 rounded-[10px] bg-surface p-1 object-contain border border-outline"
-                  />
-                  <div className="min-w-0">
-                    <div className="text-[14px] font-medium truncate">
-                      {getAvatar(avatar.avatarId).label}
-                    </div>
-                    <div className="flex items-center gap-1.5 text-[12px] text-on-surface-muted">
-                      <span
-                        className="h-3 w-3 rounded-full border border-outline"
-                        style={{ backgroundColor: avatar.colour }}
-                      />
-                      <span>{getColourName(avatar.colour)}</span>
-                    </div>
-                  </div>
-                </div>
-                <Button
-                  type="button"
-                  variant="tonal"
-                  onClick={() => setAvatarPickerOpen(true)}
-                  className="h-10 px-4 text-[13px]"
-                >
-                  Change avatar
-                </Button>
-              </div>
+              <QuickVehicleStrip
+                value={avatar}
+                onChange={setAvatar}
+                onOpen3D={() => setAvatarPickerOpen(true)}
+              />
             </div>
           )}
         </div>

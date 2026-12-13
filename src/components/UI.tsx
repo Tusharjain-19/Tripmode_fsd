@@ -434,12 +434,25 @@ export function Modal({
   );
 }
 
-export function Toast({ message, onClose }: { message: string | null; onClose?: () => void }) {
+export function Toast({
+  message,
+  onClose,
+  className,
+}: {
+  message: string | null;
+  onClose?: () => void;
+  className?: string;
+}) {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
-    if (!message || !onClose) return;
-    const t = setTimeout(onClose, 4000);
+    if (!message) return;
+    const t = setTimeout(() => {
+      onCloseRef.current?.();
+    }, 4000);
     return () => clearTimeout(t);
-  }, [message, onClose]);
+  }, [message]);
 
   if (!message) return null;
 
@@ -447,10 +460,23 @@ export function Toast({ message, onClose }: { message: string | null; onClose?: 
     <div
       role="status"
       aria-live="polite"
-      className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[50] max-w-[calc(100vw-32px)] rounded-full bg-[#202124] dark:bg-[#303134] border border-white/10 px-4 py-2.5 text-[13px] font-medium text-white shadow-3 flex items-center gap-2 animate-in fade-in slide-in-from-bottom-2 duration-150"
+      className={cn(
+        "fixed bottom-[calc(env(safe-area-inset-bottom)+84px)] sm:bottom-6 left-1/2 -translate-x-1/2 z-[75] max-w-[calc(100vw-24px)] rounded-full bg-[#202124] dark:bg-[#303134] border border-white/10 pl-4 pr-2.5 py-2 text-[13px] font-medium text-white shadow-3 flex items-center gap-2 animate-in fade-in slide-in-from-bottom-2 duration-150",
+        className,
+      )}
     >
       <Icon name="info" className="text-[17px] text-[#8AB4F8]" />
-      <span>{message}</span>
+      <span className="truncate">{message}</span>
+      {onClose && (
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Dismiss toast"
+          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-white/75 hover:bg-white/10 hover:text-white cursor-pointer"
+        >
+          <Icon name="close" className="text-[15px]" />
+        </button>
+      )}
     </div>
   );
 }

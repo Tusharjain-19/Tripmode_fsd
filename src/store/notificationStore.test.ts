@@ -119,4 +119,25 @@ describe("notificationStore", () => {
     expect(remaining).toHaveLength(1);
     expect(remaining[0]?.tripScoped).toBe(false);
   });
+
+  it("auto-dismisses notification toasts after 4 seconds", () => {
+    vi.useFakeTimers();
+    try {
+      const store = useNotificationStore.getState();
+      store.notify({
+        category: "convoy",
+        title: "Alex joined convoy",
+        body: "Motorbike is now in your convoy",
+      });
+      expect(useNotificationStore.getState().toasts).toHaveLength(1);
+
+      vi.advanceTimersByTime(3900);
+      expect(useNotificationStore.getState().toasts).toHaveLength(1);
+
+      vi.advanceTimersByTime(150);
+      expect(useNotificationStore.getState().toasts).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

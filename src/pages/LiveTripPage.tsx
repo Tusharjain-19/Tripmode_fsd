@@ -469,7 +469,7 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
 
   // Reroute from live position (computes fresh path + Similar ETA alternatives via /api/geo/route -> reroute -> OSRM)
   const triggerReroute = useCallback(
-    async (origin: LngLat, force = false) => {
+    async (origin: LngLat, force = false, silent = false) => {
       const dest = baseRoute.coords[baseRoute.coords.length - 1];
       if (!dest) return;
       const now = Date.now();
@@ -498,8 +498,10 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
             if (mode === "demo") {
               setDemoState((prev) => ({ ...prev, alongKm: 0 }));
             }
-            speak("Route updated", "maneuver");
-            setToast("Updated route from your current location");
+            if (!silent) {
+              speak("Route updated", "maneuver");
+              setToast("Updated route from your current location");
+            }
             return;
           }
 
@@ -516,8 +518,10 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
             if (mode === "demo") {
               setDemoState((prev) => ({ ...prev, alongKm: 0 }));
             }
-            speak("Route updated", "maneuver");
-            setToast("Updated route from your current location");
+            if (!silent) {
+              speak("Route updated", "maneuver");
+              setToast("Updated route from your current location");
+            }
             return;
           }
         } catch {
@@ -576,7 +580,7 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
       !isRerouting
     ) {
       initialGpsRouteRef.current = true;
-      void triggerReroute([activeFix.lng, activeFix.lat], true);
+      void triggerReroute([activeFix.lng, activeFix.lat], true, true);
       return;
     }
 
@@ -2529,7 +2533,11 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
         </Suspense>
       )}
 
-      <Toast message={toast} onClose={() => setToast(null)} />
+      <Toast
+        message={toast}
+        onClose={() => setToast(null)}
+        className="bottom-[calc(env(safe-area-inset-bottom)+104px)] lg:bottom-6"
+      />
     </div>
   );
 }

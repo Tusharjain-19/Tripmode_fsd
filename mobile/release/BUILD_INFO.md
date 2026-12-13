@@ -1,7 +1,7 @@
 # Trip Mode Mobile Release Artifacts
 
 - **Package ID**: `com.tripmode.app`
-- **Version**: `1.0.1` (`versionCode: 2`)
+- **Version**: `1.0.2` (`versionCode: 3`)
 - **Signing Certificate SHA-256**: `06:9B:E6:4A:31:4C:85:1C:4D:7A:F5:15:03:33:56:DC:CD:BF:A2:E7:5F:21:AC:A8:76:0D:A0:28:F0:34:D2:53`
 
 ## Artifacts

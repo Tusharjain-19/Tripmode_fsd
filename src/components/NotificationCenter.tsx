@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Icon, VEHICLE_HEX } from "@/components/UI";
+import { isNativePlatform } from "@/lib/native";
 import {
   disablePushNotifications,
   sendTestDeviceNotification,
@@ -86,7 +87,7 @@ export function NotificationToasts() {
   return (
     <div
       aria-live="polite"
-      className="pointer-events-none fixed inset-x-0 top-3 z-[80] mx-auto flex max-w-md flex-col gap-2 px-3 pt-[env(safe-area-inset-top)]"
+      className="pointer-events-none fixed inset-x-0 top-[max(env(safe-area-inset-top),10px)] z-[80] mx-auto flex max-w-md flex-col gap-2 px-3 pt-2"
     >
       {toasts.map((item) => {
         const meta = CATEGORY_META[item.category];
@@ -225,11 +226,11 @@ export function NotificationDrawer() {
       onClick={() => setDrawerOpen(false)}
     >
       <div
-        className="flex h-full w-full max-w-sm flex-col bg-surface text-on-surface shadow-3 border-l border-outline"
+        className="flex h-full w-full max-w-sm flex-col bg-surface text-on-surface shadow-3 border-l border-outline pt-[max(env(safe-area-inset-top),10px)] pb-[env(safe-area-inset-bottom)]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-outline px-4 py-3.5">
+        <div className="flex items-center justify-between border-b border-outline px-4 py-3.5 shrink-0">
           <div className="flex items-center gap-2">
             <Icon name="notifications" className="text-[22px] text-primary" />
             <h2 className="text-[17px] font-semibold">Notifications</h2>
@@ -277,18 +278,20 @@ export function NotificationDrawer() {
                 )}
               </div>
               <p className="text-[12px] text-on-surface-muted mt-0.5">
-                {permission === "unsupported"
-                  ? "This browser supports in-app chimes and alerts only."
-                  : permission === "denied"
-                    ? "Browser permission is blocked. Enable notifications in browser site settings."
-                    : permission === "granted"
-                      ? pushSubscribed
-                        ? "Receives SOS, convoy starts, and pitstops even when the tab is closed."
-                        : "Receives OS alerts while Trip Mode is running in background tabs."
-                      : "Get lock-screen & desktop alerts for SOS, convoy starts, and stops."}
+                {isNativePlatform()
+                  ? "In-app banners, convoy chimes, and voice alerts are active on your Android device."
+                  : permission === "unsupported"
+                    ? "This browser supports in-app chimes and alerts only."
+                    : permission === "denied"
+                      ? "Browser permission is blocked. Enable notifications in browser site settings."
+                      : permission === "granted"
+                        ? pushSubscribed
+                          ? "Receives SOS, convoy starts, and pitstops even when the tab is closed."
+                          : "Receives OS alerts while Trip Mode is running in background tabs."
+                        : "Get lock-screen & desktop alerts for SOS, convoy starts, and stops."}
               </p>
             </div>
-            {permission !== "unsupported" && permission !== "denied" && (
+            {!isNativePlatform() && permission !== "unsupported" && permission !== "denied" && (
               <div className="flex flex-col gap-1.5 shrink-0">
                 {permission === "default" ? (
                   <button

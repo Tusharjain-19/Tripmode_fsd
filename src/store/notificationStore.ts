@@ -53,7 +53,7 @@ const COOLDOWN_KEY = "tripmode.notifyCooldowns";
 const DISMISSED_NOTICES_KEY = "tripmode.dismissedNotices";
 const MAX_HISTORY = 50;
 const MAX_TOASTS = 3;
-const DEFAULT_TOAST_TTL = 5500;
+const DEFAULT_TOAST_TTL = 4000;
 
 const DEFAULT_PREFS: NotificationPrefs = {
   osEnabled: true,
@@ -316,7 +316,7 @@ export const useNotificationStore = create<NotificationStoreState>((set, get) =>
     if (!input.skipToast) {
       const existingTimer = toastTimers.get(created.id);
       if (existingTimer) clearTimeout(existingTimer);
-      const ttlMs = input.toastTtlMs ?? (isCritical ? 12_000 : DEFAULT_TOAST_TTL);
+      const ttlMs = input.toastTtlMs ?? (isCritical ? 6_000 : DEFAULT_TOAST_TTL);
       const timer = setTimeout(() => {
         toastTimers.delete(created.id);
         get().dismissToast(created.id);

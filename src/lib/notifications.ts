@@ -1,7 +1,19 @@
 import { useEffect } from "react";
 import { apiFetch, getAuthToken, isNativeApp } from "@/lib/api";
-import { getSocket } from "@/lib/socket";
+import { useSession } from "@/lib/auth";
+import { getSocket, subscribeTripRoom } from "@/lib/socket";
 import { getNotificationPermission, useNotificationStore } from "@/store/notificationStore";
+import { useTripStore } from "@/store/tripStore";
+
+type JoinWatchMember = {
+  user_id?: string;
+  userId?: string;
+  display_name?: string;
+  displayName?: string;
+  vehicle_label?: string;
+  vehicleLabel?: string;
+  approved?: boolean;
+};
 
 type AnnouncementItem = {
   id: string;
@@ -209,8 +221,11 @@ export async function sendTestDeviceNotification(): Promise<void> {
   });
 }
 
-/** Subscribe once at root to live server announcements and route them into the unified store. */
+/** Subscribe once at root to live server announcements and active convoy join events. */
 export function useGlobalNotifications(): void {
+  const activeMeta = useTripStore((s) => s.activeMeta);
+  const session = useSession();
+
   useEffect(() => {
     if (!import.meta.env.DEV || getNotificationPermission() === "granted") {
       void registerNotificationWorker();
@@ -225,9 +240,14 @@ export function useGlobalNotifications(): void {
         const dismissed = readStorageIds(DISMISSED_SYS_KEY);
         const alreadySeen = readStorageIds(SEEN_ANN_KEY);
         const store = useNotificationStore.getState();
+        const seenContent = new Set<string>();
 
         for (const item of items) {
           if (dismissed.includes(item.id)) continue;
+          const contentKey = `${item.title.trim().toLowerCase()}|${item.body.trim().toLowerCase()}`;
+          if (seenContent.has(contentKey)) continue;
+          seenContent.add(contentKey);
+
           const isAlert = item.tone === "alert";
           const isCaution = item.tone === "caution";
           const wasNotifiedBefore = alreadySeen.includes(item.id);
@@ -245,6 +265,7 @@ export function useGlobalNotifications(): void {
             tripScoped: false,
             skipToast: !shouldAlertUser,
             skipSound: !shouldAlertUser,
+            toastTtlMs: 4000,
             speakText:
               shouldAlertUser && (isAlert || isCaution)
                 ? item.body
@@ -275,4 +296,79 @@ export function useGlobalNotifications(): void {
       sock.off("announcements:changed", onAnnouncementsChanged);
     };
   }, []);
+
+  // Watch active convoy members across all screens (including Home) so new joins trigger instant notifications
+  const activeTripId = activeMeta?.tripId;
+  const activeTripName = activeMeta?.tripName;
+  const activeTripStatus = activeMeta?.status;
+  const myUserId = session?.user?.id;
+
+  useEffect(() => {
+    if (!activeTripId || !myUserId || activeTripStatus === "ended") return;
+
+    let alive = true;
+    let seeded = false;
+    const knownIds = new Set<string>();
+
+    const checkMembers = async (notifyNew: boolean) => {
+      try {
+        const list = await apiFetch<JoinWatchMember[]>(
+          `/api/trips/${encodeURIComponent(activeTripId)}/members`,
+        );
+        if (!alive || !Array.isArray(list)) return;
+        const store = useNotificationStore.getState();
+
+        for (const m of list) {
+          const uid = m.userId ?? m.user_id;
+          if (!uid) continue;
+          const alreadyKnown = knownIds.has(uid);
+          knownIds.add(uid);
+
+          if (!seeded || !notifyNew || alreadyKnown || uid === myUserId) continue;
+
+          const name = m.displayName ?? m.display_name ?? "A driver";
+          const vehicle = m.vehicleLabel ?? m.vehicle_label ?? "Vehicle";
+          const isApproved = Boolean(m.approved);
+          const targetUrl =
+            !isApproved || activeTripStatus !== "live"
+              ? `/lobby/${activeTripId}`
+              : `/trip/${activeTripId}`;
+
+          store.notify({
+            category: "convoy",
+            priority: isApproved ? "normal" : "high",
+            title: isApproved ? `${name} joined convoy` : `Join request: ${name}`,
+            body: isApproved
+              ? `${vehicle} is now in ${activeTripName || "your convoy"}`
+              : `${vehicle} is waiting for host approval · Tap to open lobby`,
+            dedupId: `${isApproved ? "join-ok" : "join-req"}:${activeTripId}:${uid}`,
+            actionUrl: targetUrl,
+            toastTtlMs: 4000,
+            speakText: isApproved
+              ? `${name} joined the convoy`
+              : `${name} requested to join the convoy`,
+          });
+        }
+        seeded = true;
+      } catch {
+        // ignore transient fetch errors
+      }
+    };
+
+    void checkMembers(false);
+    const unsubRoom = subscribeTripRoom(activeTripId);
+    const sock = getSocket();
+    const onMembersChanged = (p: { tripId?: string }) => {
+      if (p?.tripId === activeTripId) {
+        void checkMembers(true);
+      }
+    };
+    sock.on("members:changed", onMembersChanged);
+
+    return () => {
+      alive = false;
+      sock.off("members:changed", onMembersChanged);
+      unsubRoom();
+    };
+  }, [activeTripId, activeTripName, activeTripStatus, myUserId]);
 }

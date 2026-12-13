@@ -4,7 +4,7 @@ import { Layout } from "@/components/Layout";
 import { Button, Card, Icon, VehicleChip } from "@/components/UI";
 import { ensureGuest, useSession } from "@/lib/auth";
 import { useTrip } from "@/lib/trip-store";
-import { useRestoreTrip } from "@/lib/trip-sync";
+import { useMembers, useRestoreTrip } from "@/lib/trip-sync";
 import { cn } from "@/lib/utils";
 import { useTripStore } from "@/store/tripStore";
 
@@ -80,6 +80,10 @@ export function HomePage() {
 
   const activeName = trip?.name ?? activeMeta?.tripName;
   const activeTripId = trip?.id ?? activeMeta?.tripId;
+  const activeMembers = useMembers(session ? activeTripId : undefined);
+  const approvedCount = activeMembers.filter((m) => m.approved).length;
+  const pendingCount = activeMembers.filter((m) => !m.approved).length;
+  const isHost = Boolean(trip?.hostId && session?.user?.id && trip.hostId === session.user.id);
   const activeTarget = activeTripId
     ? activeMeta?.status === "live"
       ? `/trip/${activeTripId}`
@@ -95,9 +99,21 @@ export function HomePage() {
         {activeName && (
           <Card className="bg-primary-container border border-primary/25 flex items-center justify-between gap-3">
             <div className="min-w-0">
-              <div className="inline-flex items-center gap-1.5 text-[12px] font-medium text-primary">
-                <span className="h-2 w-2 rounded-full bg-primary animate-pulse" />
-                <span>Active convoy · {activeMeta?.status === "live" ? "Live" : "Lobby"}</span>
+              <div className="flex flex-wrap items-center gap-2 text-[12px] font-medium text-primary">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full bg-primary animate-pulse" />
+                  <span>Active convoy · {activeMeta?.status === "live" ? "Live" : "Lobby"}</span>
+                </span>
+                {approvedCount > 0 && (
+                  <span className="rounded-full bg-surface/80 px-2 py-0.5 text-[11px] text-on-surface tabular-nums">
+                    {approvedCount} {approvedCount === 1 ? "vehicle" : "vehicles"}
+                  </span>
+                )}
+                {isHost && pendingCount > 0 && (
+                  <span className="rounded-full bg-drifting text-white px-2 py-0.5 text-[11px] font-semibold tabular-nums">
+                    {pendingCount} waiting
+                  </span>
+                )}
               </div>
               <div className="text-[16px] font-medium text-on-surface truncate mt-0.5">
                 {activeName}
