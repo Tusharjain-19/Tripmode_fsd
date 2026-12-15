@@ -67,6 +67,7 @@ export const config = {
   ),
   adminEmail: env.ADMIN_EMAIL,
   adminPassword: env.ADMIN_PASSWORD,
+  hasExplicitAdminPassword: Boolean(process.env.ADMIN_PASSWORD?.trim()),
   adminPasswordHash: env.ADMIN_PASSWORD_HASH,
   geocoderUserAgent: env.GEOCODER_USER_AGENT,
   vapidPublicKey: env.VAPID_PUBLIC_KEY.trim(),

@@ -4,6 +4,7 @@ import { lazyRetry } from "@/lib/lazy-retry";
 import { hapticTap, syncNativeStatusBar } from "@/lib/native";
 import { useNetworkStatus } from "@/lib/network";
 import { cn } from "@/lib/utils";
+import { InstallAppBanner, InstallAppButton } from "./InstallAppBanner";
 import { MobileNav } from "./MobileNav";
 import { NotificationBell } from "./NotificationCenter";
 import { Icon, Logo } from "./UI";
@@ -33,6 +34,7 @@ export function Layout({
   const { isOnline } = useNetworkStatus();
   const navigate = useNavigate();
   const [scanOpen, setScanOpen] = useState(false);
+  const [installGuideOpen, setInstallGuideOpen] = useState(false);
   const [dark, setDark] = useState(() =>
     typeof document !== "undefined" ? document.documentElement.classList.contains("dark") : false,
   );
@@ -92,6 +94,7 @@ export function Layout({
 
           <div className="flex items-center gap-1.5 shrink-0">
             {headerRight}
+            <InstallAppButton onNeedGuide={() => setInstallGuideOpen(true)} />
             {showScanQr && (
               <button
                 type="button"
@@ -129,6 +132,12 @@ export function Layout({
       </main>
 
       <MobileNav onOpenScan={() => setScanOpen(true)} />
+
+      <InstallAppBanner
+        guideOpen={installGuideOpen}
+        onOpenGuide={() => setInstallGuideOpen(true)}
+        onCloseGuide={() => setInstallGuideOpen(false)}
+      />
 
       {scanOpen && (
         <Suspense fallback={null}>

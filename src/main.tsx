@@ -11,9 +11,12 @@ import "./styles.css";
 import { pruneCacheStorage } from "./lib/cache";
 import { initNativeApp } from "./lib/native";
 import { registerNotificationWorker } from "./lib/notifications";
+import { initPwaInstall } from "./lib/pwa";
 import { createAppRouter } from "./router";
 
 pruneCacheStorage();
+initPwaInstall();
+void registerNotificationWorker();
 const router = createAppRouter();
 initNativeApp((route) => {
   void router.navigate(route);

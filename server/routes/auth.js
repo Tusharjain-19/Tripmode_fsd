@@ -51,7 +51,7 @@ authRouter.post("/login", async (req, res) => {
   let ok = false;
   if (config.adminPasswordHash) {
     ok = await bcrypt.compare(password, config.adminPasswordHash);
-  } else if (!config.isProd) {
+  } else if (!config.isProd || config.hasExplicitAdminPassword) {
     ok = password === config.adminPassword;
   }
 
