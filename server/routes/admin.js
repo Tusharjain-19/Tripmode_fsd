@@ -48,6 +48,7 @@ export function createAdminRouter(io) {
   router.get("/announcements", async (_req, res) => {
     await store.expireAnnouncements?.();
     const items = await store.listAnnouncements(true);
+    res.set("Cache-Control", "public, max-age=30");
     res.json(items);
   });
 

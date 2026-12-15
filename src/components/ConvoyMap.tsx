@@ -96,8 +96,19 @@ function isNightNow(): boolean {
 
 function isLowEndDevice(): boolean {
   if (typeof navigator === "undefined") return false;
+  const conn = (navigator as unknown as { connection?: { saveData?: boolean } }).connection;
+  if (conn?.saveData) return true;
+  if (
+    typeof window !== "undefined" &&
+    window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+  ) {
+    return true;
+  }
   const cores = navigator.hardwareConcurrency ?? 8;
   const mem = (navigator as unknown as { deviceMemory?: number }).deviceMemory ?? 8;
+  const isTouch =
+    typeof window !== "undefined" && (window.matchMedia?.("(pointer: coarse)").matches ?? false);
+  if (isTouch && mem <= 4) return true;
   return cores <= 4 && mem <= 4;
 }
 
@@ -491,13 +502,22 @@ function ConvoyMapInner({
     if (!containerRef.current || mapRef.current) return;
     const useDark =
       mode === "live" ? isNightNow() : document.documentElement.classList.contains("dark");
+    const lowEnd = isLowEndDevice();
+    const isCoarsePointer =
+      typeof window !== "undefined" && (window.matchMedia?.("(pointer: coarse)").matches ?? false);
 
     const m = new maplibregl.Map({
       container: containerRef.current,
       style: useDark ? DARK_STYLE : LIGHT_STYLE,
       center: route[0] ?? [75.7873, 26.9124],
       zoom: mode === "live" ? 17 : 6,
-      pitch: mode === "live" ? 56 : 0,
+      pitch: mode === "live" ? (lowEnd || isCoarsePointer ? 38 : 48) : 0,
+      pixelRatio:
+        typeof window !== "undefined"
+          ? Math.min(window.devicePixelRatio || 1, lowEnd || isCoarsePointer ? 1.5 : 2)
+          : 1,
+      fadeDuration: 0,
+      maxTileCacheSize: lowEnd ? 30 : 55,
       interactive,
       attributionControl: false,
     });
@@ -636,31 +656,62 @@ function ConvoyMapInner({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // FPS Monitor for auto-downgrade from 3D to 2D on weak devices (NAV_3D.md §2.4)
+  // Bounded FPS Monitor: pauses when tab is hidden & stops once stable to save phone battery
   useEffect(() => {
     if (!shouldUse3D || qualityPref === "on") return;
     let frames = 0;
     let lowSeconds = 0;
+    let healthySeconds = 0;
     let lastCheck = performance.now();
     let rafId = 0;
+    let stopped = false;
 
     const tick = (now: number) => {
+      if (stopped || document.hidden) return;
       frames += 1;
       if (now - lastCheck >= 1000) {
         const fps = (frames * 1000) / (now - lastCheck);
         frames = 0;
         lastCheck = now;
-        lowSeconds = fps < 25 ? lowSeconds + 1 : 0;
-        if (lowSeconds >= 5) {
+        if (fps < 25) {
+          lowSeconds += 1;
+          healthySeconds = 0;
+        } else {
+          lowSeconds = 0;
+          healthySeconds += 1;
+        }
+        if (lowSeconds >= 4) {
+          stopped = true;
           setFpsLow(true);
           onQualityDowngrade?.();
+          return;
+        }
+        if (healthySeconds >= 6) {
+          stopped = true;
           return;
         }
       }
       rafId = requestAnimationFrame(tick);
     };
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
+
+    const onVisibility = () => {
+      if (stopped) return;
+      if (document.hidden) {
+        cancelAnimationFrame(rafId);
+      } else {
+        frames = 0;
+        lastCheck = performance.now();
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+
+    document.addEventListener("visibilitychange", onVisibility);
+    if (!document.hidden) rafId = requestAnimationFrame(tick);
+    return () => {
+      stopped = true;
+      cancelAnimationFrame(rafId);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [shouldUse3D, qualityPref, onQualityDowngrade]);
 
   // Sync vehicles via lazy-loaded VehicleLayer3D or VehicleLayer2D fallback

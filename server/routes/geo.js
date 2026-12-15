@@ -208,7 +208,7 @@ geoRouter.get("/route", requireAuth, async (req, res) => {
   }
 
   const cacheKey = `route_steps:${coordStr}`;
-  res.set("Cache-Control", "private, max-age=120");
+  res.set("Cache-Control", "private, max-age=300");
   const cached = getCache(cacheKey);
   if (cached) return res.json(cached);
 

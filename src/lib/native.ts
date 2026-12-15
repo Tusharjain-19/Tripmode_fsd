@@ -5,7 +5,7 @@ import { Share } from "@capacitor/share";
 import { SplashScreen } from "@capacitor/splash-screen";
 import { StatusBar, Style } from "@capacitor/status-bar";
 import { getAuthToken, hydrateNativeAuthToken } from "./api";
-import { reconnectSocket } from "./socket";
+import { getSocket } from "./socket";
 
 type TripModeNativeBridge = {
   setSecureToken(opts: { token: string | null }): Promise<void>;
@@ -224,7 +224,8 @@ export function initNativeApp(onDeepLink: (route: string) => void): void {
 
   void App.addListener("appStateChange", ({ isActive }) => {
     if (isActive && getAuthToken()) {
-      reconnectSocket();
+      const sock = getSocket();
+      if (!sock.connected) sock.connect();
     }
   });
 

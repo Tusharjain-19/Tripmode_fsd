@@ -128,6 +128,7 @@ export class VehicleLayer3D implements CustomLayerInterface {
   private haloTexture: THREE.CanvasTexture | null = null;
   private shadowTexture: THREE.CanvasTexture | null = null;
   private beamTexture: THREE.CanvasTexture | null = null;
+  private unitPlaneGeo: THREE.PlaneGeometry | null = null;
   private envRT: THREE.WebGLRenderTarget | null = null;
   private quality: "high" | "low" = "high";
   private followMode = false;
@@ -163,8 +164,11 @@ export class VehicleLayer3D implements CustomLayerInterface {
     if (!this.haloTexture) this.haloTexture = createStatusRingTexture();
     if (!this.shadowTexture) this.shadowTexture = createContactShadowTexture();
     if (!this.beamTexture) this.beamTexture = createHeadlightBeamTexture();
+    if (!this.unitPlaneGeo) this.unitPlaneGeo = new THREE.PlaneGeometry(1, 1);
 
-    if (!this.envRT) {
+    const isCoarsePointer =
+      typeof window !== "undefined" && (window.matchMedia?.("(pointer: coarse)").matches ?? false);
+    if (!this.envRT && this.quality === "high" && !isCoarsePointer) {
       try {
         const pmrem = new THREE.PMREMGenerator(this.renderer);
         this.envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
@@ -211,6 +215,8 @@ export class VehicleLayer3D implements CustomLayerInterface {
     this.shadowTexture = null;
     this.beamTexture?.dispose();
     this.beamTexture = null;
+    this.unitPlaneGeo?.dispose();
+    this.unitPlaneGeo = null;
     this.map = null;
   }
 
@@ -293,37 +299,42 @@ export class VehicleLayer3D implements CustomLayerInterface {
     if (!inst) {
       const group = new THREE.Group();
 
+      if (!this.haloTexture) this.haloTexture = createStatusRingTexture();
+      if (!this.shadowTexture) this.shadowTexture = createContactShadowTexture();
+      if (!this.beamTexture) this.beamTexture = createHeadlightBeamTexture();
+      if (!this.unitPlaneGeo) this.unitPlaneGeo = new THREE.PlaneGeometry(1, 1);
+
       const haloMat = new THREE.MeshBasicMaterial({
         color: STATUS_HEX[v.status] ?? 0x1e8e3e,
-        map: this.haloTexture ?? createStatusRingTexture(),
+        map: this.haloTexture,
         transparent: true,
         opacity: v.isMe ? 0.5 : 0.56,
         depthWrite: false,
       });
-      const haloMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), haloMat);
+      const haloMesh = new THREE.Mesh(this.unitPlaneGeo, haloMat);
       haloMesh.position.z = 0.01;
       haloMesh.frustumCulled = false;
       group.add(haloMesh);
 
       const shadowMat = new THREE.MeshBasicMaterial({
-        map: this.shadowTexture ?? createContactShadowTexture(),
+        map: this.shadowTexture,
         transparent: true,
         opacity: v.online ? 0.86 : 0.35,
         depthWrite: false,
       });
-      const shadowMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), shadowMat);
+      const shadowMesh = new THREE.Mesh(this.unitPlaneGeo, shadowMat);
       shadowMesh.position.z = 0.02;
       shadowMesh.frustumCulled = false;
       group.add(shadowMesh);
 
       const beamMat = new THREE.MeshBasicMaterial({
-        map: this.beamTexture ?? createHeadlightBeamTexture(),
+        map: this.beamTexture,
         transparent: true,
         opacity: 0.72,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       });
-      const beamMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), beamMat);
+      const beamMesh = new THREE.Mesh(this.unitPlaneGeo, beamMat);
       beamMesh.visible = false;
       beamMesh.frustumCulled = false;
       group.add(beamMesh);
@@ -435,7 +446,7 @@ export class VehicleLayer3D implements CustomLayerInterface {
     this.scene.remove(inst.group);
     inst.group.traverse((obj) => {
       const m = obj as THREE.Mesh;
-      if (m.geometry) m.geometry.dispose();
+      if (m.geometry && m.geometry !== this.unitPlaneGeo) m.geometry.dispose();
       if (Array.isArray(m.material)) m.material.forEach((x) => x.dispose());
       else if (m.material) m.material.dispose();
     });

@@ -725,13 +725,16 @@ export function usePublishPosition(
     }
 
     const now = Date.now();
-    if (now - lastTime.current < Math.max(1000, everyMs)) return;
+    const minInterval = Math.max(1000, everyMs);
+    if (now - lastTime.current < minInterval) return;
 
     if (prevFix.current) {
       const deltaSec = (now - prevFix.current.at) / 1000;
-      if (deltaSec > 0 && deltaSec < 60) {
-        const dist = haversineApproxM(prevFix.current.lat, prevFix.current.lng, fix.lat, fix.lng);
-        if (dist / deltaSec > MAX_SPEED_MS) return;
+      const dist = haversineApproxM(prevFix.current.lat, prevFix.current.lng, fix.lat, fix.lng);
+      if (deltaSec > 0 && deltaSec < 60 && dist / deltaSec > MAX_SPEED_MS) return;
+      // Stationary battery guard: skip redundant network writes when parked (< 5 m & < 0.5 m/s) until 12s heartbeat
+      if (dist < 5 && (fix.speedMs ?? 0) < 0.5 && now - lastTime.current < 12000) {
+        return;
       }
     }
 

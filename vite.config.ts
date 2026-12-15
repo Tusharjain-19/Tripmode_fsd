@@ -58,6 +58,26 @@ export default defineConfig({
     target: "es2022",
     cssMinify: true,
     reportCompressedSize: false,
-    chunkSizeWarningLimit: 1200,
+    chunkSizeWarningLimit: 900,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes("node_modules")) return undefined;
+          if (id.includes("maplibre-gl")) return "maplibre";
+          if (id.includes("/three/") || id.includes("\\three\\")) return "three";
+          if (id.includes("@turf/")) return "geo-turf";
+          if (
+            id.includes("/react/") ||
+            id.includes("\\react\\") ||
+            id.includes("react-dom") ||
+            id.includes("react-router") ||
+            id.includes("zustand")
+          ) {
+            return "react-vendor";
+          }
+          return undefined;
+        },
+      },
+    },
   },
 });

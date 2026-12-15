@@ -257,9 +257,20 @@ export function useGeolocation() {
 
   // Live mobile magnetometer / compass heading while active so stationary bikes/phones face real direction
   useEffect(() => {
-    if (typeof window === "undefined" || state === "denied" || state === "unavailable") return;
+    if (
+      typeof window === "undefined" ||
+      state === "denied" ||
+      state === "unavailable" ||
+      isPaused
+    ) {
+      return;
+    }
 
     const onOrientation = (ev: DeviceOrientationEvent) => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      // Above ~11 km/h GPS course heading is cleaner and avoids unnecessary magnetometer re-renders
+      if ((lastAccepted.current?.speedMs ?? 0) > 3) return;
+
       const webkit = (ev as DeviceOrientationEvent & { webkitCompassHeading?: number })
         .webkitCompassHeading;
       let deg: number | null = null;
@@ -274,7 +285,7 @@ export function useGeolocation() {
       const now = Date.now();
       const prev = lastCompassRef.current;
       const delta = prev ? Math.abs(((deg - prev.deg + 540) % 360) - 180) : 999;
-      if (!prev || (now - prev.at >= 140 && delta >= 3)) {
+      if (!prev || (now - prev.at >= 200 && delta >= 4)) {
         const rounded = Math.round(deg);
         lastCompassRef.current = { deg: rounded, at: now };
         setCompassHeading(rounded);
@@ -287,7 +298,7 @@ export function useGeolocation() {
       window.removeEventListener("deviceorientationabsolute", onOrientation as EventListener);
       window.removeEventListener("deviceorientation", onOrientation);
     };
-  }, [state]);
+  }, [state, isPaused]);
 
   useEffect(() => stop, [stop]);
 

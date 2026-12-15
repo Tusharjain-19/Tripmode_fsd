@@ -148,6 +148,8 @@ export function createApp() {
             res.setHeader("Cache-Control", "no-cache");
           } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
             res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+          } else {
+            res.setHeader("Cache-Control", "public, max-age=86400");
           }
         },
       }),
