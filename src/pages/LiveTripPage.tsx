@@ -377,44 +377,59 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
     const wps = (trip.waypoints ?? []).map((w) => [w.lng, w.lat] as LngLat);
 
     const loadDetailedGuidance = async () => {
-      try {
-        const qs = new URLSearchParams();
-        if (wps.length > 0) {
-          qs.set("waypoints", [start, ...wps, end].map((p) => `${p[0]},${p[1]}`).join(";"));
-        } else {
-          qs.set("from", `${start[0]},${start[1]}`);
-          qs.set("to", `${end[0]},${end[1]}`);
-        }
-        const list = await apiFetch<GeoRoutePayload[]>(`/api/geo/route?${qs}`);
-        const firstCoords = extractCoords(list?.[0]?.geometry);
-        if (!cancelled && Array.isArray(list) && list.length > 0 && firstCoords.length > 1) {
-          setAltRoutes(list);
-          setSelectedAltIdx(0);
-          setActiveCoords(firstCoords);
-          setActiveSpans(list[0]!.traffic);
-          navEngineRef.current = new NavigationEngine({
-            ...list[0]!,
-            geometry: firstCoords,
-            destinationName: trip.destination,
-          });
-          return;
-        }
-      } catch {
-        // Fallback to client OSRM steps helper
+      const qs = new URLSearchParams();
+      if (wps.length > 0) {
+        qs.set("waypoints", [start, ...wps, end].map((p) => `${p[0]},${p[1]}`).join(";"));
+      } else {
+        qs.set("from", `${start[0]},${start[1]}`);
+        qs.set("to", `${end[0]},${end[1]}`);
       }
 
+      // Race backend geo proxy & direct OSRM guidance so the route path appears as fast as possible
+      const backendPromise = apiFetch<GeoRoutePayload[]>(`/api/geo/route?${qs}`).then((list) => {
+        const firstCoords = extractCoords(list?.[0]?.geometry);
+        if (!Array.isArray(list) || list.length === 0 || firstCoords.length < 2) {
+          throw new Error("Empty route list");
+        }
+        return { kind: "backend" as const, list, firstCoords };
+      });
+
+      const directPromise = fetchGuidance(start, end, wps).then((g) => {
+        if (g.geometry.length < 2) throw new Error("Empty guidance geometry");
+        return { kind: "direct" as const, g };
+      });
+
       try {
-        const g = await fetchGuidance(start, end, wps);
-        if (!cancelled && g.geometry.length > 1) {
-          setActiveCoords(g.geometry);
-          setActiveSpans(undefined);
+        const winner = await Promise.any([backendPromise, directPromise]);
+        if (cancelled) return;
+        if (winner.kind === "backend") {
+          setAltRoutes(winner.list);
+          setSelectedAltIdx(0);
+          setActiveCoords(winner.firstCoords);
+          setActiveSpans(winner.list[0]!.traffic);
           navEngineRef.current = new NavigationEngine({
-            geometry: g.geometry,
-            distanceM: g.distanceM,
-            durationS: g.durationS,
-            legs: g.legs,
+            ...winner.list[0]!,
+            geometry: winner.firstCoords,
             destinationName: trip.destination,
           });
+        } else {
+          setActiveCoords(winner.g.geometry);
+          setActiveSpans(undefined);
+          navEngineRef.current = new NavigationEngine({
+            geometry: winner.g.geometry,
+            distanceM: winner.g.distanceM,
+            durationS: winner.g.durationS,
+            legs: winner.g.legs,
+            destinationName: trip.destination,
+          });
+          // Still hydrate traffic/alternatives from backend if it finishes shortly after
+          void backendPromise
+            .then((b) => {
+              if (cancelled) return;
+              setAltRoutes(b.list);
+              setActiveSpans(b.list[0]!.traffic);
+            })
+            .catch(() => undefined);
         }
       } catch {
         // Keep base route engine if offline

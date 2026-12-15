@@ -411,16 +411,17 @@ function ConvoyMapInner({
           type: "line",
           source: "main-route",
           layout: { "line-cap": "round", "line-join": "round" },
-          paint: { "line-color": "#1557B0", "line-width": 9 },
+          paint: { "line-color": "#0F4C81", "line-width": 11 },
         });
       }
       if (!m.getLayer("main-route-line")) {
+        const darkMode = document.documentElement.classList.contains("dark");
         m.addLayer({
           id: "main-route-line",
           type: "line",
           source: "main-route",
           layout: { "line-cap": "round", "line-join": "round" },
-          paint: { "line-color": "#1A73E8", "line-width": 6 },
+          paint: { "line-color": darkMode ? "#4285F4" : "#1A73E8", "line-width": 7 },
         });
       }
 
@@ -436,7 +437,7 @@ function ConvoyMapInner({
           type: "line",
           source: "route-traffic",
           layout: { "line-cap": "round", "line-join": "round" },
-          paint: { "line-color": ["get", "color"], "line-width": 6 },
+          paint: { "line-color": ["get", "color"], "line-width": 4.5 },
         });
       }
 
@@ -542,6 +543,19 @@ function ConvoyMapInner({
     m.on("load", () => {
       styleReadyRef.current = true;
       syncRouteLayers();
+    });
+
+    m.on("styledata", () => {
+      try {
+        if (m.isStyleLoaded()) {
+          styleReadyRef.current = true;
+          if (!m.getSource("main-route")) {
+            syncRouteLayers();
+          }
+        }
+      } catch {
+        // ignore transient style state during unmount
+      }
     });
 
     m.on("style.load", () => {
@@ -787,9 +801,31 @@ function ConvoyMapInner({
 
   // Sync route lines, waypoints, origin/dest, and alternative route callout bubbles
   useEffect(() => {
-    syncRouteLayers();
     const m = mapRef.current;
     if (!m) return;
+    if (!styleReadyRef.current) {
+      try {
+        if (m.isStyleLoaded()) {
+          styleReadyRef.current = true;
+        }
+      } catch {
+        // ignore
+      }
+    }
+    syncRouteLayers();
+    let cleanupStyleRetry: (() => void) | undefined;
+    if (!styleReadyRef.current) {
+      const retry = () => {
+        styleReadyRef.current = true;
+        syncRouteLayers();
+      };
+      m.on("load", retry);
+      m.on("styledata", retry);
+      cleanupStyleRetry = () => {
+        m.off("load", retry);
+        m.off("styledata", retry);
+      };
+    }
 
     endpointMarkersRef.current.origin?.remove();
     endpointMarkersRef.current.dest?.remove();
@@ -806,7 +842,8 @@ function ConvoyMapInner({
         } else if (pin.role === "end") {
           el.className =
             "h-7 w-7 rounded-full bg-[#D93025] border-2 border-white text-white flex items-center justify-center shadow-lg";
-          el.innerHTML = '<span class="ms text-[15px]">location_on</span>';
+          el.innerHTML =
+            '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/></svg>';
         } else {
           el.className =
             "h-6 w-6 rounded-full bg-surface border-2 border-primary text-primary text-[11px] font-bold flex items-center justify-center shadow-md";
@@ -845,7 +882,8 @@ function ConvoyMapInner({
       const dEl = document.createElement("div");
       dEl.className =
         "h-6 w-6 rounded-full bg-[#D93025] border-2 border-white text-white flex items-center justify-center shadow-md";
-      dEl.innerHTML = '<span class="ms text-[14px]">location_on</span>';
+      dEl.innerHTML =
+        '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/></svg>';
       endpointMarkersRef.current.dest = new maplibregl.Marker({ element: dEl })
         .setLngLat(end)
         .addTo(m);
@@ -864,13 +902,15 @@ function ConvoyMapInner({
       el.className = `rounded-full border px-2.5 py-1 text-[11px] font-semibold shadow-2 flex items-center gap-1 cursor-pointer hover:scale-105 transition-transform whitespace-nowrap ${toneClass}`;
       if (c.hasTolls) {
         const tollIc = document.createElement("span");
-        tollIc.className = "ms text-[13px]";
-        tollIc.textContent = "toll";
+        tollIc.className = "inline-flex items-center shrink-0";
+        tollIc.innerHTML =
+          '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v10M9 9.5h4.5a2 2 0 0 1 0 4H9"/></svg>';
         el.append(tollIc);
       } else if (c.tone === "similar" || c.tone === "faster") {
         const routeIc = document.createElement("span");
-        routeIc.className = "ms text-[13px]";
-        routeIc.textContent = "alt_route";
+        routeIc.className = "inline-flex items-center shrink-0";
+        routeIc.innerHTML =
+          '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></svg>';
         el.append(routeIc);
       }
       const txt = document.createElement("span");
@@ -882,6 +922,7 @@ function ConvoyMapInner({
       });
       return new maplibregl.Marker({ element: el }).setLngLat(c.coord).addTo(m);
     });
+    return cleanupStyleRetry;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     route,

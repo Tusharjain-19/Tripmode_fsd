@@ -196,65 +196,124 @@ function LobbyInner({ session }: { session: Session }) {
   };
 
   return (
-    <Layout title={trip.name} back="/" headerRight={<Badge status="Waiting" />}>
-      <div className="space-y-4">
-        {/* Invite Card */}
-        <Card className="space-y-4">
-          <div className="flex items-center justify-between gap-3 rounded-[12px] bg-surface-dim border border-outline/60 px-4 py-3">
-            <div>
-              <div className="text-[11px] font-medium uppercase tracking-wider text-on-surface-muted">
-                Invite code
+    <Layout
+      title={trip.name}
+      back="/"
+      maxWidth="max-w-[960px]"
+      headerRight={<Badge status="Waiting" />}
+    >
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        {/* Left Column: Invite Code & Route Preview */}
+        <div className="lg:col-span-5 space-y-4">
+          {/* Invite Card */}
+          <Card className="space-y-4">
+            <div className="flex items-center justify-between gap-3 rounded-[12px] bg-surface-dim border border-outline/60 px-4 py-3">
+              <div className="min-w-0">
+                <div className="text-[11px] font-medium uppercase tracking-wider text-on-surface-muted">
+                  Invite code
+                </div>
+                <div className="font-mono text-[24px] sm:text-[28px] leading-9 font-medium tracking-[0.18em] text-primary truncate">
+                  {trip.inviteCode}
+                </div>
               </div>
-              <div className="font-mono text-[28px] leading-9 font-medium tracking-[0.2em] text-primary">
-                {trip.inviteCode}
-              </div>
+              <Button variant="tonal" onClick={() => setQrOpen(true)} className="px-4 shrink-0">
+                <Icon name="qr_code_2" />
+                QR
+              </Button>
             </div>
-            <Button variant="tonal" onClick={() => setQrOpen(true)} className="px-4 shrink-0">
-              <Icon name="qr_code_2" />
-              QR
-            </Button>
-          </div>
 
-          <div className="grid grid-cols-2 gap-2">
-            <Button variant="outlined" onClick={copyCode} className="w-full">
-              <Icon name={copied ? "check" : "content_copy"} />
-              {copied ? "Copied!" : "Copy link"}
-            </Button>
-            <Button variant="tonal" onClick={shareInvite} className="w-full">
-              <Icon name="share" />
-              Share
-            </Button>
-          </div>
-        </Card>
+            <div className="grid grid-cols-2 gap-2">
+              <Button variant="outlined" onClick={copyCode} className="w-full">
+                <Icon name={copied ? "check" : "content_copy"} />
+                {copied ? "Copied!" : "Copy link"}
+              </Button>
+              <Button variant="tonal" onClick={shareInvite} className="w-full">
+                <Icon name="share" />
+                Share
+              </Button>
+            </div>
+          </Card>
 
-        {/* Non-interactive Route Preview Map (200px tall) */}
-        <Card className="p-0 overflow-hidden">
-          <div className="h-[200px] w-full">
-            <ConvoyMap
-              mode="preview"
-              route={route?.coords ?? []}
-              interactive={false}
-              camera="overview"
-            />
-          </div>
-          <div className="px-4 py-3 flex items-center justify-between text-[13px]">
-            <span className="font-medium truncate">
-              {trip.origin} → {trip.destination}
-            </span>
-            <span className="text-on-surface-muted tabular-nums shrink-0">
-              {route?.km ?? 0} km · {trip.thresholdKm} km gap
-            </span>
-          </div>
-        </Card>
+          {/* Non-interactive Route Preview Map */}
+          <Card className="p-0 overflow-hidden">
+            <div className="h-[200px] lg:h-[236px] w-full">
+              <ConvoyMap
+                mode="preview"
+                route={route?.coords ?? []}
+                interactive={false}
+                camera="overview"
+              />
+            </div>
+            <div className="px-4 py-3 flex items-center justify-between gap-2 text-[13px]">
+              <span className="font-medium truncate">
+                {trip.origin} → {trip.destination}
+              </span>
+              <span className="text-on-surface-muted tabular-nums shrink-0">
+                {route?.km ?? 0} km · {trip.thresholdKm} km gap
+              </span>
+            </div>
+          </Card>
+        </div>
 
-        {/* Pending Approvals (Host Only) */}
-        {isHost && pending.length > 0 && (
-          <Card className="space-y-3 border border-drifting/40">
-            <h2 className="text-[16px] font-medium text-drifting">
-              Waiting for approval ({pending.length})
-            </h2>
+        {/* Right Column: Approvals, Members & Start Actions */}
+        <div className="lg:col-span-7 space-y-4">
+          {/* Pending Approvals (Host Only) */}
+          {isHost && pending.length > 0 && (
+            <Card className="space-y-3 border border-drifting/40">
+              <h2 className="text-[16px] font-medium text-drifting">
+                Waiting for approval ({pending.length})
+              </h2>
+              <ul className="divide-y divide-outline">
+                {pending.map((m) => (
+                  <li key={m.userId} className="py-2.5 flex items-center justify-between gap-2">
+                    <VehicleChip
+                      letter={m.letter}
+                      color={m.color}
+                      type={m.vehicleType}
+                      name={m.displayName}
+                      vehicleLabel={m.vehicleLabel}
+                    />
+                    <div className="flex gap-1.5 shrink-0">
+                      <Button
+                        className="h-9 px-3 text-[12px]"
+                        onClick={() => trip.id && void setMemberApproval(trip.id, m.userId, true)}
+                      >
+                        Approve
+                      </Button>
+                      <Button
+                        variant="text"
+                        className="h-9 px-2.5 text-[12px] text-separated"
+                        onClick={() => trip.id && void removeMemberRemote(trip.id, m.userId)}
+                      >
+                        Remove
+                      </Button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
+
+          {/* Members List */}
+          <Card className="space-y-3">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <h2 className="text-[16px] font-medium">Convoy members ({approved.length})</h2>
+                <span className="text-[12px] text-on-surface-muted tabular-nums">
+                  {readyCount}/{approved.length} ready
+                </span>
+              </div>
+              {approved.length > 0 && (
+                <div className="h-1.5 w-full rounded-full bg-surface-variant overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-formation transition-all duration-300"
+                    style={{ width: `${Math.round((readyCount / approved.length) * 100)}%` }}
+                  />
+                </div>
+              )}
+            </div>
             <ul className="divide-y divide-outline">
-              {pending.map((m) => (
+              {approved.map((m) => (
                 <li key={m.userId} className="py-2.5 flex items-center justify-between gap-2">
                   <VehicleChip
                     letter={m.letter}
@@ -263,122 +322,74 @@ function LobbyInner({ session }: { session: Session }) {
                     name={m.displayName}
                     vehicleLabel={m.vehicleLabel}
                   />
-                  <div className="flex gap-1.5 shrink-0">
-                    <Button
-                      className="h-9 px-3 text-[12px]"
-                      onClick={() => trip.id && void setMemberApproval(trip.id, m.userId, true)}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {m.userId === trip.hostId && (
+                      <span className="inline-flex items-center h-6 px-2 rounded-full text-[11px] font-medium bg-primary-container text-primary">
+                        Host
+                      </span>
+                    )}
+                    <span
+                      className={
+                        m.ready
+                          ? "inline-flex items-center gap-1 h-6 px-2.5 rounded-full text-[12px] font-medium bg-formation/15 text-formation"
+                          : "inline-flex items-center h-6 px-2.5 rounded-full text-[12px] font-medium bg-surface-variant text-on-surface-muted"
+                      }
                     >
-                      Approve
-                    </Button>
-                    <Button
-                      variant="text"
-                      className="h-9 px-2.5 text-[12px] text-separated"
-                      onClick={() => trip.id && void removeMemberRemote(trip.id, m.userId)}
-                    >
-                      Remove
-                    </Button>
+                      {m.ready ? "Ready" : "Not ready"}
+                    </span>
+                    {isHost && m.userId !== uid && (
+                      <button
+                        type="button"
+                        aria-label={`Remove ${m.displayName}`}
+                        onClick={() => trip.id && void removeMemberRemote(trip.id, m.userId)}
+                        className="h-8 w-8 rounded-full flex items-center justify-center text-on-surface-muted hover:bg-surface-variant cursor-pointer"
+                      >
+                        <Icon name="close" className="text-[18px]" />
+                      </button>
+                    )}
                   </div>
                 </li>
               ))}
             </ul>
           </Card>
-        )}
 
-        {/* Members List */}
-        <Card className="space-y-3">
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <h2 className="text-[16px] font-medium">Convoy members ({approved.length})</h2>
-              <span className="text-[12px] text-on-surface-muted tabular-nums">
-                {readyCount}/{approved.length} ready
-              </span>
-            </div>
-            {approved.length > 0 && (
-              <div className="h-1.5 w-full rounded-full bg-surface-variant overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-formation transition-all duration-300"
-                  style={{ width: `${Math.round((readyCount / approved.length) * 100)}%` }}
-                />
-              </div>
+          {/* Footer Actions */}
+          <div className="space-y-2 pt-1">
+            {isHost ? (
+              <Button onClick={startConvoy} loading={starting} className="w-full">
+                <Icon name="navigation" />
+                Start Convoy Navigation ({readyCount}/{approved.length} ready)
+              </Button>
+            ) : (
+              <Button
+                variant={mine?.ready ? "tonal" : "filled"}
+                onClick={() => {
+                  const next = !mine?.ready;
+                  tripStore.updateMe({ ready: next });
+                  if (trip.id) void updateMemberRemote(trip.id, uid, { ready: next });
+                  if (next) soundFx.navChime();
+                }}
+                className="w-full"
+              >
+                <Icon name={mine?.ready ? "check_circle" : "check"} />
+                {mine?.ready ? "Ready! Waiting for host" : "I'm Ready"}
+              </Button>
             )}
-          </div>
-          <ul className="divide-y divide-outline">
-            {approved.map((m) => (
-              <li key={m.userId} className="py-2.5 flex items-center justify-between gap-2">
-                <VehicleChip
-                  letter={m.letter}
-                  color={m.color}
-                  type={m.vehicleType}
-                  name={m.displayName}
-                  vehicleLabel={m.vehicleLabel}
-                />
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {m.userId === trip.hostId && (
-                    <span className="inline-flex items-center h-6 px-2 rounded-full text-[11px] font-medium bg-primary-container text-primary">
-                      Host
-                    </span>
-                  )}
-                  <span
-                    className={
-                      m.ready
-                        ? "inline-flex items-center gap-1 h-6 px-2.5 rounded-full text-[12px] font-medium bg-formation/15 text-formation"
-                        : "inline-flex items-center h-6 px-2.5 rounded-full text-[12px] font-medium bg-surface-variant text-on-surface-muted"
-                    }
-                  >
-                    {m.ready ? "Ready" : "Not ready"}
-                  </span>
-                  {isHost && m.userId !== uid && (
-                    <button
-                      type="button"
-                      aria-label={`Remove ${m.displayName}`}
-                      onClick={() => trip.id && void removeMemberRemote(trip.id, m.userId)}
-                      className="h-8 w-8 rounded-full flex items-center justify-center text-on-surface-muted hover:bg-surface-variant cursor-pointer"
-                    >
-                      <Icon name="close" className="text-[18px]" />
-                    </button>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ul>
-        </Card>
 
-        {/* Footer Actions */}
-        <div className="space-y-2 pt-2">
-          {isHost ? (
-            <Button onClick={startConvoy} loading={starting} className="w-full">
-              <Icon name="navigation" />
-              Start Convoy Navigation ({readyCount}/{approved.length} ready)
-            </Button>
-          ) : (
             <Button
-              variant={mine?.ready ? "tonal" : "filled"}
-              onClick={() => {
-                const next = !mine?.ready;
-                tripStore.updateMe({ ready: next });
-                if (trip.id) void updateMemberRemote(trip.id, uid, { ready: next });
-                if (next) soundFx.navChime();
+              variant="text"
+              className="w-full text-separated"
+              onClick={async () => {
+                if (trip.id) await leaveTripRemote(trip.id, uid);
+                tripStore.leave();
+                tripStore.setTrip(null);
+                clearActive();
+                navigate("/");
               }}
-              className="w-full"
             >
-              <Icon name={mine?.ready ? "check_circle" : "check"} />
-              {mine?.ready ? "Ready! Waiting for host" : "I'm Ready"}
+              Leave convoy
             </Button>
-          )}
-
-          <Button
-            variant="text"
-            className="w-full text-separated"
-            onClick={async () => {
-              if (trip.id) await leaveTripRemote(trip.id, uid);
-              tripStore.leave();
-              tripStore.setTrip(null);
-              clearActive();
-              navigate("/");
-            }}
-          >
-            Leave convoy
-          </Button>
+          </div>
         </div>
       </div>
 

@@ -36,30 +36,22 @@ export const vehicleBg: Record<VehicleColor, string> = {
   v8: "bg-v8",
 };
 
-export function Icon({
-  name,
-  filled = false,
-  className,
-}: {
-  name: string;
-  filled?: boolean;
-  className?: string;
-}) {
-  return (
-    <span
-      className={cn(filled ? "ms-filled" : "ms", "text-[20px] select-none shrink-0", className)}
-      aria-hidden="true"
-    >
-      {name}
-    </span>
-  );
-}
+import { Icon } from "./Icon";
+export { Icon };
 
 export function Logo({ size = 32 }: { size?: number }) {
   return (
     <span className="inline-flex items-center gap-2.5">
-      <img src="/favicon.svg" alt="Trip Mode" width={size} height={size} className="rounded-lg" />
-      <span className="text-[18px] font-medium tracking-tight text-on-surface">Trip Mode</span>
+      <img
+        src="/favicon.svg"
+        alt="Trip Mode"
+        width={size}
+        height={size}
+        className="rounded-[10px] shrink-0"
+      />
+      <span className="text-[18px] font-medium tracking-[-0.015em] text-on-surface">
+        Trip <span className="text-primary font-semibold">Mode</span>
+      </span>
     </span>
   );
 }
@@ -82,7 +74,7 @@ export function Button({
     tonal: "bg-primary-container text-primary hover:brightness-95 dark:hover:brightness-110",
     outlined: "border border-outline bg-transparent text-primary hover:bg-primary/5",
     text: "bg-transparent text-primary hover:bg-primary/8 px-3",
-    danger: "bg-[#D93025] text-white hover:bg-[#B3261E] shadow-1 hover:shadow-2",
+    danger: "bg-separated text-white hover:brightness-95 shadow-1 hover:shadow-2",
   };
 
   return (
@@ -159,7 +151,7 @@ export function Input({
         className={cn(
           "relative h-14 rounded-t-[8px] bg-surface-dim border-b transition-colors",
           error
-            ? "border-[#D93025]"
+            ? "border-separated"
             : focused
               ? "border-b-2 border-primary"
               : "border-outline hover:border-on-surface-muted",
@@ -170,7 +162,7 @@ export function Input({
           className={cn(
             "pointer-events-none absolute left-3.5 transition-all duration-150",
             floated ? "top-1.5 text-[11px] font-medium" : "top-1/2 -translate-y-1/2 text-[14px]",
-            error ? "text-[#D93025]" : focused ? "text-primary" : "text-on-surface-muted",
+            error ? "text-separated" : focused ? "text-primary" : "text-on-surface-muted",
           )}
         >
           {label}
@@ -193,7 +185,7 @@ export function Input({
         />
       </div>
       {error && (
-        <p role="alert" className="flex items-center gap-1 text-[12px] text-[#D93025]">
+        <p role="alert" className="flex items-center gap-1 text-[12px] text-separated">
           <Icon name="error" className="text-[15px]" />
           <span>{error}</span>
         </p>

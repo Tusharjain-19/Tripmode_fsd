@@ -55,7 +55,7 @@ export function Layout({
         <div
           role="status"
           aria-live="polite"
-          className="sticky top-0 z-[50] bg-drifting text-white text-center py-2 px-4 text-[13px] font-medium flex items-center justify-center gap-2"
+          className="sticky top-0 z-[50] bg-[#E37400] text-white dark:bg-[#FDD663] dark:text-[#171717] text-center py-2 px-4 text-[13px] font-medium flex items-center justify-center gap-2"
         >
           <Icon name="sync" className="animate-spin text-[16px]" />
           <span>Reconnecting…</span>

@@ -185,14 +185,14 @@ function CreateInner({ session }: { session: Session }) {
         const lngLat: LngLat = [pos.coords.longitude, pos.coords.latitude];
         const place = await reversePlace(lngLat).catch(() => ({
           name: "Current location",
-          detail: `${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)}`,
+          detail: `${pos.coords.latitude.toFixed(5)}, ${pos.coords.longitude.toFixed(5)}`,
           lngLat,
         }));
         const cleanName = place.name || "Current location";
         setStops((prev) =>
           prev.map((s, idx) =>
             (targetStopId ? s.id === targetStopId : idx === 0)
-              ? { ...s, place: { ...place, name: cleanName }, query: cleanName }
+              ? { ...s, place: { ...place, name: cleanName, lngLat }, query: cleanName }
               : s,
           ),
         );
@@ -425,7 +425,7 @@ function CreateInner({ session }: { session: Session }) {
         <button
           type="button"
           onClick={() => setPreviewCamera("overview")}
-          className="fixed top-4 left-4 lg:left-[424px] z-[20] inline-flex h-11 items-center gap-1.5 rounded-full bg-surface text-primary border border-outline/70 px-4 text-[13px] font-semibold shadow-2 hover:bg-surface-variant cursor-pointer"
+          className="fixed top-[max(env(safe-area-inset-top),12px)] left-4 lg:left-[424px] z-[20] inline-flex h-11 items-center gap-1.5 rounded-full bg-surface text-primary border border-outline/70 px-4 text-[13px] font-semibold shadow-2 hover:bg-surface-variant cursor-pointer"
         >
           <Icon name="my_location" className="text-[18px]" />
           <span>Re-centre</span>
@@ -436,7 +436,7 @@ function CreateInner({ session }: { session: Session }) {
       <Link
         to="/"
         aria-label="Back to Home"
-        className="fixed top-4 right-4 z-[20] flex h-12 w-12 items-center justify-center rounded-full bg-surface text-on-surface shadow-2 hover:bg-surface-variant"
+        className="fixed top-[max(env(safe-area-inset-top),12px)] right-4 z-[20] flex h-11 w-11 sm:h-12 sm:w-12 items-center justify-center rounded-full bg-surface border border-outline/60 text-on-surface shadow-2 hover:bg-surface-variant"
       >
         <Icon name="close" className="text-[24px]" />
       </Link>
@@ -604,11 +604,11 @@ function CreateInner({ session }: { session: Session }) {
                           <span className="absolute top-1/2 bottom-0 w-px border-l-2 border-dotted border-outline" />
                         )}
                         {isStart ? (
-                          <span className="relative z-10 h-3.5 w-3.5 rounded-full bg-[#1E8E3E] ring-4 ring-[#1E8E3E]/20 border-2 border-surface" />
+                          <span className="relative z-10 h-3.5 w-3.5 rounded-full bg-formation ring-4 ring-formation/20 border-2 border-surface" />
                         ) : isEnd ? (
                           <Icon
                             name="location_on"
-                            className="relative z-10 text-[20px] text-[#D93025] bg-surface-dim rounded-full"
+                            className="relative z-10 text-[20px] text-separated bg-surface-dim rounded-full"
                           />
                         ) : (
                           <span className="relative z-10 h-5 w-5 rounded-full bg-primary text-on-primary text-[10px] font-bold flex items-center justify-center">

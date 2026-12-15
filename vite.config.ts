@@ -1,10 +1,35 @@
 import path from "node:path";
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
+/** Strip 31 unused non-English OSRM translation packs (~850 KB) during production builds. */
+function osrmEnglishOnlyPlugin(): Plugin {
+  return {
+    name: "osrm-english-only",
+    enforce: "pre",
+    apply: "build",
+    load(id) {
+      if (!id.replace(/\\/g, "/").endsWith("/node_modules/osrm-text-instructions/languages.js")) {
+        return null;
+      }
+      const enPath = path
+        .resolve(__dirname, "node_modules/osrm-text-instructions/languages/translations/en.json")
+        .replace(/\\/g, "/");
+      const abbrPath = path
+        .resolve(__dirname, "node_modules/osrm-text-instructions/languages/abbreviations/en.json")
+        .replace(/\\/g, "/");
+      return [
+        `const en = require(${JSON.stringify(enPath)});`,
+        `const enAbbr = require(${JSON.stringify(abbrPath)});`,
+        `module.exports = { supportedCodes: ["en"], instructions: { en }, grammars: {}, abbreviations: { en: enAbbr } };`,
+      ].join("\n");
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [tailwindcss(), react()],
+  plugins: [tailwindcss(), react(), osrmEnglishOnlyPlugin()],
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
@@ -18,6 +43,7 @@ export default defineConfig({
       "react/jsx-runtime",
       "react-router-dom",
       "zustand",
+      "lucide-react",
       "socket.io-client",
       "qrcode",
       "qrcode.react",
@@ -65,6 +91,7 @@ export default defineConfig({
           if (!id.includes("node_modules")) return undefined;
           if (id.includes("maplibre-gl")) return "maplibre";
           if (id.includes("/three/") || id.includes("\\three\\")) return "three";
+          if (id.includes("lucide-react")) return "icons";
           if (id.includes("@turf/")) return "geo-turf";
           if (
             id.includes("/react/") ||

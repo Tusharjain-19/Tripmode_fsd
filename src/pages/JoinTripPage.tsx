@@ -108,77 +108,83 @@ function JoinInner() {
   };
 
   return (
-    <Layout title="Convoy Invite" back="/">
-      <form onSubmit={handleJoin} className="space-y-4">
-        <Card className="space-y-3">
+    <Layout title="Convoy Invite" back="/" maxWidth="max-w-[900px]">
+      <form onSubmit={handleJoin} className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        <Card className="lg:col-span-5 space-y-3">
           <div className="flex items-start justify-between gap-2">
-            <div>
+            <div className="min-w-0">
               <div className="text-[12px] text-on-surface-muted">
                 {preview.status === "live" ? "Convoy is currently live" : "Invited to"}
               </div>
-              <h2 className="text-[22px] leading-7 font-medium">{preview.name}</h2>
+              <h2 className="text-[22px] leading-7 font-medium truncate">{preview.name}</h2>
             </div>
             <Badge status={preview.status === "live" ? "Live" : "Waiting"} />
           </div>
           <div className="flex flex-wrap items-center gap-4 text-[13px] text-on-surface-muted">
-            <span className="inline-flex items-center gap-1">
-              <Icon name="flag" className="text-[16px]" />
+            <span className="inline-flex items-center gap-1.5">
+              <Icon name="flag" className="text-[16px] text-primary" />
               {preview.destination}
             </span>
-            <span className="inline-flex items-center gap-1 tabular-nums">
-              <Icon name="directions_car" className="text-[16px]" />
+            <span className="inline-flex items-center gap-1.5 tabular-nums">
+              <Icon name="directions_car" className="text-[16px] text-primary" />
               {preview.members} {preview.members === 1 ? "vehicle" : "vehicles"}
             </span>
           </div>
-        </Card>
-
-        <Card className="space-y-4">
-          <h3 className="text-[16px] font-medium">Your vehicle & driving avatar</h3>
-          <Input
-            label="Your name"
-            required
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-          <Input
-            label="Vehicle label (e.g. White Swift)"
-            required
-            value={vehicleLabel}
-            onChange={(e) => setVehicleLabel(e.target.value)}
-          />
-
-          <QuickVehicleStrip
-            value={avatar}
-            onChange={setAvatar}
-            onOpen3D={() => setPickerOpen(true)}
-          />
-
-          <label className="flex items-start gap-3 rounded-[12px] border border-outline p-3 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={consent}
-              onChange={(e) => setConsent(e.target.checked)}
-              className="mt-1 h-4 w-4 accent-primary"
-            />
-            <span className="text-[13px] leading-5 text-on-surface-muted">
-              Share my live location with this convoy only while the trip is live. It&apos;s deleted
-              when the trip ends.
-            </span>
-          </label>
-        </Card>
-
-        {error && (
-          <div
-            role="alert"
-            className="rounded-[8px] bg-separated/15 px-4 py-3 text-[13px] text-separated font-medium"
-          >
-            {error}
+          <div className="rounded-[12px] bg-surface-dim border border-outline/60 px-3.5 py-2.5 flex items-center justify-between text-[12px]">
+            <span className="text-on-surface-muted">Invite code</span>
+            <span className="font-mono font-semibold tracking-[0.14em] text-primary">{code}</span>
           </div>
-        )}
+        </Card>
 
-        <Button type="submit" disabled={!canJoin} loading={busy} className="w-full">
-          Join Convoy
-        </Button>
+        <div className="lg:col-span-7 space-y-4">
+          <Card className="space-y-4">
+            <h3 className="text-[16px] font-medium">Your vehicle &amp; driving avatar</h3>
+            <Input
+              label="Your name"
+              required
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+            <Input
+              label="Vehicle label (e.g. White Swift)"
+              required
+              value={vehicleLabel}
+              onChange={(e) => setVehicleLabel(e.target.value)}
+            />
+
+            <QuickVehicleStrip
+              value={avatar}
+              onChange={setAvatar}
+              onOpen3D={() => setPickerOpen(true)}
+            />
+
+            <label className="flex items-start gap-3 rounded-[12px] border border-outline bg-surface-dim/40 p-3.5 cursor-pointer hover:border-primary/40 transition-colors">
+              <input
+                type="checkbox"
+                checked={consent}
+                onChange={(e) => setConsent(e.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-primary"
+              />
+              <span className="text-[13px] leading-5 text-on-surface-muted">
+                Share my live location with this convoy only while the trip is live. It&apos;s
+                deleted when the trip ends.
+              </span>
+            </label>
+          </Card>
+
+          {error && (
+            <div
+              role="alert"
+              className="rounded-[8px] bg-separated/15 px-4 py-3 text-[13px] text-separated font-medium"
+            >
+              {error}
+            </div>
+          )}
+
+          <Button type="submit" disabled={!canJoin} loading={busy} className="w-full">
+            Join Convoy
+          </Button>
+        </div>
       </form>
 
       {pickerOpen && (

@@ -166,20 +166,45 @@ type NominatimHit = {
   lon: string;
   name?: string;
   address?: {
+    amenity?: string;
+    building?: string;
+    shop?: string;
+    house_number?: string;
+    road?: string;
+    neighbourhood?: string;
+    quarter?: string;
+    suburb?: string;
     city?: string;
     town?: string;
     village?: string;
-    suburb?: string;
     state_district?: string;
     county?: string;
     state?: string;
+    postcode?: string;
   };
 };
 const short = (h: NominatimHit) => {
   const a = h.address ?? {};
-  const name = h.name || a.city || a.town || a.village || a.suburb || h.display_name.split(",")[0]!;
-  const detail = [a.state_district || a.county, a.state].filter(Boolean).join(", ");
-  return { name, detail };
+  const street = [a.house_number, a.road].filter(Boolean).join(" ").trim();
+  const locality = a.neighbourhood || a.quarter || a.suburb;
+  const city = a.city || a.town || a.village;
+  const primary =
+    h.name ||
+    a.amenity ||
+    a.building ||
+    a.shop ||
+    street ||
+    locality ||
+    city ||
+    h.display_name.split(",")[0]!;
+  const detailParts = [
+    street && primary !== street ? street : null,
+    locality && primary !== locality ? locality : null,
+    city && primary !== city ? city : null,
+    !city ? a.state_district || a.county : null,
+    a.state,
+  ].filter(Boolean);
+  return { name: primary, detail: Array.from(new Set(detailParts)).slice(0, 3).join(", ") };
 };
 
 const INDIAN_ACRONYMS: Record<string, string> = {
@@ -335,28 +360,61 @@ async function runPlaceSearch(clean: string, signal?: AbortSignal): Promise<Plac
 
 export async function reversePlace(lngLat: LngLat): Promise<Place> {
   const [lng, lat] = lngLat;
-  // Check known places within ~5km
-  const matched = PLACES.find((p) => Math.hypot(p.lngLat[0] - lng, p.lngLat[1] - lat) < 0.05);
-  if (matched) return matched;
+  // Only match a known preset if literally on-site (~150 m), and ALWAYS preserve the caller's exact GPS lngLat
+  const matched = PLACES.find((p) => Math.hypot(p.lngLat[0] - lng, p.lngLat[1] - lat) < 0.0015);
+  if (matched) return { ...matched, lngLat };
 
-  const key = `rev:${lng.toFixed(3)}:${lat.toFixed(3)}`;
-  const fallback = { name: `${lat.toFixed(4)}, ${lng.toFixed(4)}`, lngLat };
+  const key = `rev2:${lng.toFixed(4)}:${lat.toFixed(4)}`;
+  const fallback: Place = { name: `${lat.toFixed(5)}, ${lng.toFixed(5)}`, lngLat };
   return reverseCache.dedupe(
     key,
-    30 * 60 * 1000,
+    15 * 60 * 1000,
     async () => {
-      try {
-        const res = await fetch(
-          `https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&zoom=14&lat=${lat}&lon=${lng}`,
-          { headers: { "Accept-Language": "en" } },
-        );
-        if (!res.ok) return fallback;
-        const h = (await res.json()) as NominatimHit & { error?: string };
-        if (h.error) return fallback;
-        return { ...short(h), lngLat };
-      } catch {
-        return fallback;
+      const timeout =
+        typeof AbortSignal !== "undefined" && "timeout" in AbortSignal
+          ? AbortSignal.timeout(3000)
+          : undefined;
+      const nomUrl = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&zoom=18&lat=${lat}&lon=${lng}`;
+      const photonUrl = `https://photon.komoot.io/reverse?lat=${lat}&lon=${lng}`;
+
+      const [nomRes, phoRes] = await Promise.allSettled([
+        fetch(nomUrl, {
+          ...(timeout ? { signal: timeout } : {}),
+          headers: { "Accept-Language": "en", "User-Agent": "TripModeConvoy/1.0" },
+        }).then((r) => (r.ok ? (r.json() as Promise<NominatimHit & { error?: string }>) : null)),
+        fetch(photonUrl, timeout ? { signal: timeout } : {}).then((r) =>
+          r.ok ? (r.json() as Promise<{ features?: PhotonFeature[] }>) : null,
+        ),
+      ]);
+
+      if (nomRes.status === "fulfilled" && nomRes.value && !nomRes.value.error) {
+        const s = short(nomRes.value);
+        if (s.name) {
+          const fullLabel =
+            s.detail && !s.name.includes(",")
+              ? `${s.name}, ${s.detail.split(",")[0]!.trim()}`
+              : s.name;
+          return { name: fullLabel, detail: s.detail, lngLat };
+        }
       }
+
+      if (phoRes.status === "fulfilled" && phoRes.value?.features?.[0]) {
+        const f = phoRes.value.features[0];
+        const p = f.properties ?? {};
+        const primary = p.name || p.district || p.city || p.town || p.village;
+        if (primary) {
+          const detail = [p.district, p.city || p.town, p.state].filter(Boolean).join(", ");
+          const fullLabel =
+            p.district && primary !== p.district
+              ? `${primary}, ${p.district}`
+              : p.city && primary !== p.city
+                ? `${primary}, ${p.city}`
+                : primary;
+          return { name: fullLabel, detail, lngLat };
+        }
+      }
+
+      return fallback;
     },
     (res) => res !== fallback,
   );

@@ -1,3 +1,4 @@
+import { AlertCircle, RefreshCw } from "lucide-react";
 import { Suspense, type ReactNode } from "react";
 import { createBrowserRouter, Outlet, type RouteObject } from "react-router-dom";
 import { NotificationDrawer, NotificationToasts } from "./components/NotificationCenter";
@@ -57,9 +58,9 @@ function RouteErrorFallback() {
   return (
     <div className="min-h-[100dvh] flex flex-col items-center justify-center bg-surface-dim p-6 text-center text-on-surface">
       <div className="max-w-sm w-full rounded-[16px] bg-surface p-6 shadow-2 space-y-4 border border-outline">
-        <span className="ms text-[44px] text-primary block">
-          {isChunkUpdate ? "refresh" : "error_outline"}
-        </span>
+        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-primary-container text-primary">
+          {isChunkUpdate ? <RefreshCw className="h-7 w-7" /> : <AlertCircle className="h-7 w-7" />}
+        </div>
         <h2 className="text-[20px] font-medium">
           {isChunkUpdate ? "Page needs a quick reload" : "Something interrupted this view"}
         </h2>

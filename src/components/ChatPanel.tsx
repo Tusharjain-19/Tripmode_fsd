@@ -139,7 +139,7 @@ export function ChatPanel({
                   <button
                     type="button"
                     onClick={() => onNavigateCoords(sosCoords, sender)}
-                    className="mt-2 inline-flex h-8 items-center gap-1 rounded-full bg-[#D93025] px-3 text-[12px] font-semibold text-white hover:bg-[#B3261E] cursor-pointer"
+                    className="mt-2 inline-flex h-8 items-center gap-1 rounded-full bg-separated px-3 text-[12px] font-semibold text-white dark:text-[#171717] hover:brightness-95 cursor-pointer"
                   >
                     <Icon name="directions" className="text-[16px]" />
                     <span>Go to {sender} in app</span>
