@@ -1,5 +1,13 @@
 import crypto from "node:crypto";
 import {
+  computeAdminOverview,
+  filterAdminConvoys,
+  toConvoyLookupKey,
+  toConvoyRef,
+} from "../lib/adminAnalytics.js";
+import {
+  AdminAuditModel,
+  AdminRuleModel,
   AnnouncementModel,
   MemberModel,
   MessageModel,
@@ -211,52 +219,110 @@ export function createMongoStore() {
       return { purgedTrips, purgedPositions };
     },
 
-    async getAdminOverview() {
-      const [trips, members, messages, activeGpsRecords, endedTrips] = await Promise.all([
-        TripModel.find().select("_id status createdAt").sort({ createdAt: -1 }),
-        MemberModel.find().select("trip_id"),
-        MessageModel.countDocuments(),
-        PositionModel.countDocuments(),
-        TripModel.find({ status: "ended" }).select("_id"),
+    async getAdminOverview(rangeDays = 7) {
+      const [trips, members, messages, positions, stops, pushCount] = await Promise.all([
+        TripModel.find()
+          .select(
+            "_id host_id status origin destination summary started_at ended_at invite_revoked createdAt",
+          )
+          .sort({ createdAt: -1 }),
+        MemberModel.find().select("trip_id user_id vehicle_type role avatar consent_at createdAt"),
+        MessageModel.find().select("trip_id kind body created_at"),
+        PositionModel.find().select("trip_id user_id off_route updated_at"),
+        StopModel.find().select("trip_id name reason query status"),
+        PushSubscriptionModel.countDocuments(),
       ]);
-      const allTrips = trips.map(cleanDoc);
-      const allMembers = members.map(cleanDoc);
-
-      const endedIds = endedTrips.map((t) => String(t._id));
-      const endedTripsStaleGps =
-        endedIds.length > 0
-          ? await PositionModel.countDocuments({ trip_id: { $in: endedIds } })
-          : 0;
-
-      const memberCountByTrip = new Map();
-      for (const m of allMembers) {
-        memberCountByTrip.set(m.trip_id, (memberCountByTrip.get(m.trip_id) || 0) + 1);
-      }
-
-      const today = new Date().toISOString().slice(0, 10);
-      return {
-        trips: allTrips.length,
-        live_trips: allTrips.filter((t) => t.status === "live").length,
-        members: allMembers.length,
-        messages,
-        active_gps_records: activeGpsRecords,
-        ended_trips_stale_gps: endedTripsStaleGps,
-        trips_7d: allTrips.length,
-        daily: [{ day: today, trips: allTrips.length, messages }],
-        privacy: {
-          coordinates_exposed: false,
-          driver_names_exposed: false,
-          chat_content_exposed: false,
-          routes_exposed: false,
+      return computeAdminOverview(
+        {
+          trips: trips.map(cleanDoc),
+          members: members.map(cleanDoc),
+          messages: messages.map(cleanDoc),
+          positions: positions.map(cleanDoc),
+          stops: stops.map(cleanDoc),
+          pushCount,
         },
-        // Anonymized aggregate rows only — never expose driver names, routes, or GPS coords.
-        list: allTrips.slice(0, 15).map((t) => ({
-          ref: `CNV-${String(t.id).slice(0, 4).toUpperCase()}`,
-          status: t.status || "lobby",
-          created_at: t.createdAt || new Date().toISOString(),
-          members: memberCountByTrip.get(t.id) || 0,
-        })),
-      };
+        { rangeDays },
+      );
+    },
+
+    async getAdminConvoys(opts = {}) {
+      const [trips, members, positions, messages] = await Promise.all([
+        TripModel.find()
+          .select("_id status invite_revoked started_at ended_at createdAt")
+          .sort({ createdAt: -1 }),
+        MemberModel.find().select("trip_id vehicle_type"),
+        PositionModel.find().select("trip_id updated_at"),
+        MessageModel.find().select("trip_id kind"),
+      ]);
+      return filterAdminConvoys(
+        {
+          trips: trips.map(cleanDoc),
+          members: members.map(cleanDoc),
+          positions: positions.map(cleanDoc),
+          messages: messages.map(cleanDoc),
+        },
+        opts,
+      );
+    },
+
+    async findTripByRef(ref) {
+      const target = String(ref || "")
+        .trim()
+        .toUpperCase();
+      if (!target) return null;
+      const rows = await TripModel.find()
+        .select("_id status host_id invite_revoked")
+        .sort({ createdAt: -1 });
+      for (const r of rows) {
+        const id = String(r._id);
+        if (toConvoyLookupKey(id) === target || toConvoyRef(id) === target) {
+          return cleanDoc(r);
+        }
+      }
+      return null;
+    },
+
+    async listAdminAudit(limit = 50) {
+      const rows = await AdminAuditModel.find().sort({ at: -1 }).limit(limit);
+      return rows.map((r) => {
+        const doc = cleanDoc(r);
+        return {
+          ...doc,
+          at: doc.at ? new Date(doc.at).toISOString() : new Date().toISOString(),
+        };
+      });
+    },
+
+    async appendAdminAudit(entry) {
+      const doc = await AdminAuditModel.create({
+        _id: entry.id || crypto.randomUUID(),
+        ruleId: entry.ruleId,
+        label: entry.label,
+        outcome: entry.outcome,
+        at: entry.at ? new Date(entry.at) : new Date(),
+      });
+      const count = await AdminAuditModel.countDocuments();
+      if (count > 200) {
+        const stale = await AdminAuditModel.find().sort({ at: -1 }).skip(200).select("_id");
+        if (stale.length > 0) {
+          await AdminAuditModel.deleteMany({ _id: { $in: stale.map((s) => s._id) } });
+        }
+      }
+      return cleanDoc(doc);
+    },
+
+    async getAdminRules() {
+      const rows = await AdminRuleModel.find();
+      return rows.map(cleanDoc);
+    },
+
+    async saveAdminRule(id, patch) {
+      const doc = await AdminRuleModel.findOneAndUpdate(
+        { _id: id },
+        { $set: { ...patch, _id: id } },
+        { upsert: true, returnDocument: "after" },
+      );
+      return cleanDoc(doc);
     },
 
     async upsertPushSubscription({ user_id, endpoint, keys }) {

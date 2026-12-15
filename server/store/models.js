@@ -129,6 +129,28 @@ const pushSubscriptionSchema = new mongoose.Schema(
   { timestamps: { createdAt: "created_at", updatedAt: false } },
 );
 
+const adminAuditSchema = new mongoose.Schema(
+  {
+    _id: { type: String, default: () => crypto.randomUUID() },
+    ruleId: { type: String, required: true, index: true },
+    label: { type: String, required: true },
+    outcome: { type: String, required: true },
+    at: { type: Date, default: Date.now, index: true },
+  },
+  { versionKey: false },
+);
+
+const adminRuleSchema = new mongoose.Schema(
+  {
+    _id: { type: String, required: true },
+    enabled: { type: Boolean, default: true },
+    cooldownMin: { type: Number, default: 60 },
+    retentionHours: { type: Number, default: null },
+    lastRunAt: { type: String, default: null },
+  },
+  { versionKey: false },
+);
+
 export const TripModel = mongoose.models.Trip || mongoose.model("Trip", tripSchema);
 export const MemberModel = mongoose.models.TripMember || mongoose.model("TripMember", memberSchema);
 export const PositionModel =
@@ -140,3 +162,7 @@ export const AnnouncementModel =
   mongoose.models.Announcement || mongoose.model("Announcement", announcementSchema);
 export const PushSubscriptionModel =
   mongoose.models.PushSubscription || mongoose.model("PushSubscription", pushSubscriptionSchema);
+export const AdminAuditModel =
+  mongoose.models.AdminAudit || mongoose.model("AdminAudit", adminAuditSchema);
+export const AdminRuleModel =
+  mongoose.models.AdminRule || mongoose.model("AdminRule", adminRuleSchema);

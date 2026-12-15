@@ -109,28 +109,6 @@ export function findOptimalRefuelStop(
   };
 }
 
-/** Fallback corridor points along local route bearing when offline or OSM is rate-limited */
-function generateCorridorFallbacks(center: LngLat, category: PlaceCategory): NearbyPlace[] {
-  const cat = CATEGORIES.find((c) => c.id === category) ?? CATEGORIES[0]!;
-  const [lng, lat] = center;
-  const offsets = [
-    { name: `Highway ${cat.label} Point`, dLng: 0.007, dLat: 0.006 },
-    { name: `Expressway ${cat.label} Stop`, dLng: -0.008, dLat: 0.014 },
-    { name: `Corridor ${cat.label} Hub`, dLng: 0.013, dLat: 0.021 },
-    { name: `Transit ${cat.label} Station`, dLng: -0.015, dLat: 0.028 },
-  ];
-  return offsets.map((o, idx) => {
-    const pt: LngLat = [lng + o.dLng, lat + o.dLat];
-    return {
-      id: `corridor/${category}/${idx}`,
-      name: o.name,
-      category,
-      lngLat: pt,
-      distanceM: Math.round(haversineM(center, pt)),
-    };
-  });
-}
-
 export async function searchNearby(
   center: LngLat,
   category: PlaceCategory,
@@ -267,6 +245,5 @@ async function runNearbySearch(
     }
   }
 
-  // 3. Fallback to corridor stops so driver is never left with an empty screen or error
-  return generateCorridorFallbacks(center, category);
+  return [];
 }

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { socketAuth } from "./auth.js";
+import { emitAdminTelemetry } from "./lib/adminTelemetry.js";
 import { store } from "./store.js";
 
 const avatarUpdateSchema = z.object({
@@ -16,6 +17,19 @@ export function registerSocketHandlers(io) {
     const userId = socket.data.userId;
     // Private user-scoped room for targeted approval/kick notifications & room eviction
     socket.join(`user:${userId}`);
+    emitAdminTelemetry(io);
+
+    socket.on("admin:subscribe", () => {
+      if (!socket.data.isAdmin) {
+        socket.emit("error:event", { code: "FORBIDDEN", message: "Admin access required" });
+        return;
+      }
+      socket.join("admin:telemetry");
+    });
+
+    socket.on("admin:unsubscribe", () => {
+      socket.leave("admin:telemetry");
+    });
 
     socket.on("trip:join", async (tripId) => {
       if (typeof tripId !== "string" || !tripId) return;
@@ -80,6 +94,7 @@ export function registerSocketHandlers(io) {
           socket.to(`trip:${tripId}`).emit("member:presence", { tripId, userId, online: false });
         }
       }
+      emitAdminTelemetry(io);
     });
   });
 }

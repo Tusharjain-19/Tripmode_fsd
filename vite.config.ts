@@ -45,7 +45,6 @@ export default defineConfig({
       "zustand",
       "lucide-react",
       "socket.io-client",
-      "qrcode",
       "qrcode.react",
       "jsqr",
       "three",

@@ -48,15 +48,44 @@ export function createAutomationEngine(io) {
   ];
 
   const auditLog = [];
+  let hydrated = false;
+  const ensureHydrated = async () => {
+    if (hydrated) return;
+    hydrated = true;
+    try {
+      const [savedRules, savedAudit] = await Promise.all([
+        store.getAdminRules?.() || [],
+        store.listAdminAudit?.(50) || [],
+      ]);
+      for (const sr of savedRules) {
+        const target = rules.find((r) => r.id === sr.id);
+        if (target) {
+          if (typeof sr.enabled === "boolean") target.enabled = sr.enabled;
+          if (typeof sr.cooldownMin === "number") target.cooldownMin = sr.cooldownMin;
+          if (typeof sr.retentionHours === "number") target.retentionHours = sr.retentionHours;
+          if (sr.lastRunAt) target.lastRunAt = sr.lastRunAt;
+        }
+      }
+      if (savedAudit.length > 0 && auditLog.length === 0) {
+        auditLog.push(...savedAudit);
+      }
+    } catch {
+      // ignore hydration errors
+    }
+  };
+  void ensureHydrated();
+
   const pushAudit = (ruleId, label, outcome) => {
-    auditLog.unshift({
+    const entry = {
       id: crypto.randomUUID(),
       ruleId,
       label,
       outcome,
       at: new Date().toISOString(),
-    });
-    if (auditLog.length > 25) auditLog.length = 25;
+    };
+    auditLog.unshift(entry);
+    if (auditLog.length > 50) auditLog.length = 50;
+    void store.appendAdminAudit?.(entry)?.catch?.(() => undefined);
   };
 
   async function publishAutoNotice({ ruleId, title, body, tone, ttlHours }) {
@@ -93,6 +122,7 @@ export function createAutomationEngine(io) {
     }
 
     rule.lastRunAt = new Date(nowMs).toISOString();
+    void store.saveAdminRule?.(rule.id, { lastRunAt: rule.lastRunAt })?.catch?.(() => undefined);
 
     if (ruleId === "safety_advisory") {
       const ov = await store.getAdminOverview();
@@ -189,13 +219,24 @@ export function createAutomationEngine(io) {
 
   return {
     getRules: () => rules.map((r) => ({ ...r })),
-    getAuditLog: () => [...auditLog],
+    async getAuditLog() {
+      await ensureHydrated();
+      const persistent = await store.listAdminAudit?.(50);
+      return persistent && persistent.length > 0 ? persistent : [...auditLog];
+    },
     updateRule(id, patch) {
       const r = rules.find((x) => x.id === id);
       if (!r) return null;
       if (typeof patch.enabled === "boolean") r.enabled = patch.enabled;
       if (typeof patch.cooldownMin === "number") r.cooldownMin = patch.cooldownMin;
       if (typeof patch.retentionHours === "number") r.retentionHours = patch.retentionHours;
+      void store
+        .saveAdminRule?.(r.id, {
+          enabled: r.enabled,
+          cooldownMin: r.cooldownMin,
+          retentionHours: r.retentionHours ?? null,
+        })
+        ?.catch?.(() => undefined);
       pushAudit(r.id, r.name, `Rule ${r.enabled ? "enabled" : "paused"}`);
       return { ...r };
     },

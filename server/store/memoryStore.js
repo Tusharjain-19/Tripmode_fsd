@@ -1,4 +1,10 @@
 import crypto from "node:crypto";
+import {
+  computeAdminOverview,
+  filterAdminConvoys,
+  toConvoyLookupKey,
+  toConvoyRef,
+} from "../lib/adminAnalytics.js";
 
 export function createMemoryStore() {
   const mem = {
@@ -9,6 +15,8 @@ export function createMemoryStore() {
     stops: new Map(),
     announcements: new Map(),
     pushSubscriptions: new Map(),
+    adminAudit: [],
+    adminRules: new Map(),
   };
 
   return {
@@ -254,44 +262,71 @@ export function createMemoryStore() {
       return { purgedTrips, purgedPositions };
     },
 
-    async getAdminOverview() {
-      const allTrips = Array.from(mem.trips.values()).reverse();
-      const allMembers = Array.from(mem.members.values());
-      const memberCountByTrip = new Map();
-      for (const m of allMembers) {
-        memberCountByTrip.set(m.trip_id, (memberCountByTrip.get(m.trip_id) || 0) + 1);
-      }
-
-      const endedTripIds = new Set(allTrips.filter((t) => t.status === "ended").map((t) => t.id));
-      let endedTripsStaleGps = 0;
-      for (const p of mem.positions.values()) {
-        if (endedTripIds.has(p.trip_id)) endedTripsStaleGps++;
-      }
-
-      const today = new Date().toISOString().slice(0, 10);
-      return {
-        trips: allTrips.length,
-        live_trips: allTrips.filter((t) => t.status === "live").length,
-        members: allMembers.length,
-        messages: mem.messages.length,
-        active_gps_records: mem.positions.size,
-        ended_trips_stale_gps: endedTripsStaleGps,
-        trips_7d: allTrips.length,
-        daily: [{ day: today, trips: allTrips.length, messages: mem.messages.length }],
-        privacy: {
-          coordinates_exposed: false,
-          driver_names_exposed: false,
-          chat_content_exposed: false,
-          routes_exposed: false,
+    async getAdminOverview(rangeDays = 7) {
+      const trips = Array.from(mem.trips.values()).reverse();
+      const members = Array.from(mem.members.values());
+      const positions = Array.from(mem.positions.values());
+      const stops = Array.from(mem.stops.values());
+      return computeAdminOverview(
+        {
+          trips,
+          members,
+          messages: mem.messages,
+          positions,
+          stops,
+          pushCount: mem.pushSubscriptions.size,
         },
-        // Anonymized aggregate rows only — never expose driver names, routes, or GPS coords.
-        list: allTrips.slice(0, 15).map((t) => ({
-          ref: `CNV-${String(t.id).slice(0, 4).toUpperCase()}`,
-          status: t.status || "lobby",
-          created_at: t.createdAt || new Date().toISOString(),
-          members: memberCountByTrip.get(t.id) || 0,
-        })),
+        { rangeDays },
+      );
+    },
+
+    async getAdminConvoys(opts = {}) {
+      const trips = Array.from(mem.trips.values()).reverse();
+      const members = Array.from(mem.members.values());
+      const positions = Array.from(mem.positions.values());
+      return filterAdminConvoys({ trips, members, positions, messages: mem.messages }, opts);
+    },
+
+    async findTripByRef(ref) {
+      const target = String(ref || "")
+        .trim()
+        .toUpperCase();
+      if (!target) return null;
+      const trips = Array.from(mem.trips.values()).reverse();
+      for (const t of trips) {
+        if (toConvoyLookupKey(t.id) === target || toConvoyRef(t.id) === target) {
+          return { ...t };
+        }
+      }
+      return null;
+    },
+
+    async listAdminAudit(limit = 50) {
+      return mem.adminAudit.slice(0, limit).map((e) => ({ ...e }));
+    },
+
+    async appendAdminAudit(entry) {
+      const item = {
+        id: entry.id || crypto.randomUUID(),
+        ruleId: entry.ruleId,
+        label: entry.label,
+        outcome: entry.outcome,
+        at: entry.at || new Date().toISOString(),
       };
+      mem.adminAudit.unshift(item);
+      if (mem.adminAudit.length > 200) mem.adminAudit.length = 200;
+      return { ...item };
+    },
+
+    async getAdminRules() {
+      return Array.from(mem.adminRules.values()).map((r) => ({ ...r }));
+    },
+
+    async saveAdminRule(id, patch) {
+      const cur = mem.adminRules.get(id) || { id };
+      const next = { ...cur, ...patch, id };
+      mem.adminRules.set(id, next);
+      return { ...next };
     },
 
     async upsertPushSubscription({ user_id, endpoint, keys }) {

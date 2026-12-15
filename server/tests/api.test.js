@@ -210,6 +210,93 @@ describe("Trip Mode Backend API & Security", () => {
     expect(typeof purgeRes.body.purgedTrips).toBe("number");
   });
 
+  it("computes real multi-day admin analytics, popular routes, convoy moderation, and CSV export", async () => {
+    const guestRes = await request(app).post("/api/auth/guest").send({});
+    const hostToken = guestRes.body.token;
+
+    const tripRes = await request(app)
+      .post("/api/trips")
+      .set("Authorization", `Bearer ${hostToken}`)
+      .send({
+        name: "Rajasthan Tour",
+        origin: "Jaipur, Rajasthan, India",
+        destination: "Udaipur, Rajasthan, India",
+        thresholdKm: 3,
+        displayName: "Tushar",
+        vehicleLabel: "SUV",
+        color: "v1",
+      });
+    expect(tripRes.status).toBe(201);
+    const tripId = tripRes.body.id;
+
+    await request(app)
+      .post(`/api/trips/${tripId}/stops`)
+      .set("Authorization", `Bearer ${hostToken}`)
+      .send({
+        name: "HPCL Highway Petrol Pump",
+        query: "petrol pump",
+        lng: 75.8,
+        lat: 26.9,
+      });
+
+    await request(app)
+      .post(`/api/trips/${tripId}/messages`)
+      .set("Authorization", `Bearer ${hostToken}`)
+      .send({ kind: "sos", body: "SOS at 26.9124, 75.7873" });
+
+    const adminLogin = await request(app)
+      .post("/api/auth/login")
+      .send({ email: "admin@tripmode.app", password: "admin123" });
+    expect(adminLogin.status).toBe(200);
+    const adminToken = adminLogin.body.token;
+
+    const ovRes = await request(app)
+      .get("/api/admin/overview?days=7")
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(ovRes.status).toBe(200);
+    expect(ovRes.body.overview.unique_users_total).toBeGreaterThanOrEqual(1);
+    expect(ovRes.body.overview.daily).toHaveLength(7);
+    expect(ovRes.body.overview.safety.sos_total).toBeGreaterThanOrEqual(1);
+    expect(ovRes.body.overview.popular_routes.some((r) => r.corridor === "Jaipur -> Udaipur")).toBe(
+      true,
+    );
+    expect(ovRes.body.overview.popular_pitstops.some((p) => p.label === "Fuel & Petrol")).toBe(
+      true,
+    );
+
+    // Non-admin blocked from convoy moderation & export
+    const nonAdminConvoys = await request(app)
+      .get("/api/admin/convoys")
+      .set("Authorization", `Bearer ${hostToken}`);
+    expect(nonAdminConvoys.status).toBe(403);
+
+    const convoysRes = await request(app)
+      .get("/api/admin/convoys?status=lobby")
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(convoysRes.status).toBe(200);
+    const target = convoysRes.body.convoys.find((c) =>
+      c.lookup?.includes(tripId.slice(0, 8).toUpperCase()),
+    );
+    expect(target).toBeDefined();
+
+    const revokeRes = await request(app)
+      .post(`/api/admin/convoys/${target.lookup}/revoke`)
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(revokeRes.status).toBe(200);
+
+    const endRes = await request(app)
+      .post(`/api/admin/convoys/${target.lookup}/end`)
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(endRes.status).toBe(200);
+
+    const csvRes = await request(app)
+      .get("/api/admin/export?format=csv&days=7")
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(csvRes.status).toBe(200);
+    expect(csvRes.headers["content-type"]).toContain("text/csv");
+    expect(csvRes.text).toContain("PopularRoute");
+  });
+
   it("trims OSRM route steps and detects toll roads", () => {
     const trimmed = trimOsrmRoute({
       distance: 21540,

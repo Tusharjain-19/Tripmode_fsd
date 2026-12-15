@@ -670,13 +670,13 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
     const now = Date.now();
     const destCoord = activeCoords[activeCoords.length - 1];
 
-    const base = approved.map((m, idx) => {
+    const base = approved.map((m) => {
       const pos = positions[m.userId];
-      const fallbackCoord = activeCoords[Math.min(activeCoords.length - 1, idx * 3)] ?? [
-        75.78, 26.91,
-      ];
-      let lng = m.userId === uid && activeFix ? activeFix.lng : (pos?.lng ?? fallbackCoord[0]);
-      let lat = m.userId === uid && activeFix ? activeFix.lat : (pos?.lat ?? fallbackCoord[1]);
+      const hasFix = m.userId === uid ? Boolean(activeFix || pos) : Boolean(pos);
+      let lng =
+        m.userId === uid && activeFix ? activeFix.lng : (pos?.lng ?? activeCoords[0]?.[0] ?? 75.78);
+      let lat =
+        m.userId === uid && activeFix ? activeFix.lat : (pos?.lat ?? activeCoords[0]?.[1] ?? 26.91);
       let heading =
         m.userId === uid && activeFix
           ? (activeFix.heading ?? pos?.heading ?? null)
@@ -692,17 +692,17 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
         heading = routeTangentHeading(activeCoords, lng, lat);
       }
 
-      const alongKm = projectAlongKm(activeCoords, [lng, lat]);
+      const alongKm = hasFix ? projectAlongKm(activeCoords, [lng, lat]) : 0;
       const speedKmh =
         m.userId === uid && activeFix?.speedMs != null
           ? Math.round(activeFix.speedMs * 3.6)
           : pos?.speedMs != null
             ? Math.round(pos.speedMs * 3.6)
             : 0;
-      const online = pos ? now - pos.at <= 60_000 : true;
-      const distToDestM = destCoord ? haversineM([lng, lat], destCoord) : 9999;
+      const online = hasFix ? (pos ? now - pos.at <= 60_000 : true) : false;
+      const distToDestM = hasFix && destCoord ? haversineM([lng, lat], destCoord) : 9999;
 
-      return { m, lng, lat, heading, alongKm, speedKmh, online, distToDestM };
+      return { m, lng, lat, heading, alongKm, speedKmh, online, hasFix, distToDestM };
     });
 
     const maxAlong = Math.max(0, ...base.map((b) => b.alongKm));
@@ -742,36 +742,38 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
         isMe: b.m.userId === uid,
       });
 
-      const gapText =
-        b.m.userId === leaderId ? "Leader" : gapKm > 0.05 ? `${gapKm.toFixed(1)} km` : "";
-      markers.push({
-        id: b.m.userId,
-        lat: b.lat,
-        lng: b.lng,
-        heading: b.heading,
-        speedKmh: b.speedKmh,
-        color: b.m.color,
-        vehicleType: b.m.vehicleType,
-        avatarId,
-        avatarColour,
-        gapText,
-        status,
-        label: b.m.displayName,
-        vehicleLabel: b.m.vehicleLabel,
-        isMe: b.m.userId === uid,
-        accuracyM: 15,
-        online: b.online,
-        onClick:
-          b.m.userId === uid
-            ? () => setAvatarOpen(true)
-            : () => {
-                setCamera("free");
-                setFocusTarget({ lng: b.lng, lat: b.lat, key: Date.now() });
-                setToast(
-                  `${b.m.displayName} · ${b.m.vehicleLabel} · ${b.speedKmh} km/h (${status})`,
-                );
-              },
-      });
+      if (b.hasFix) {
+        const gapText =
+          b.m.userId === leaderId ? "Leader" : gapKm > 0.05 ? `${gapKm.toFixed(1)} km` : "";
+        markers.push({
+          id: b.m.userId,
+          lat: b.lat,
+          lng: b.lng,
+          heading: b.heading,
+          speedKmh: b.speedKmh,
+          color: b.m.color,
+          vehicleType: b.m.vehicleType,
+          avatarId,
+          avatarColour,
+          gapText,
+          status,
+          label: b.m.displayName,
+          vehicleLabel: b.m.vehicleLabel,
+          isMe: b.m.userId === uid,
+          accuracyM: 15,
+          online: b.online,
+          onClick:
+            b.m.userId === uid
+              ? () => setAvatarOpen(true)
+              : () => {
+                  setCamera("free");
+                  setFocusTarget({ lng: b.lng, lat: b.lat, key: Date.now() });
+                  setToast(
+                    `${b.m.displayName} · ${b.m.vehicleLabel} · ${b.speedKmh} km/h (${status})`,
+                  );
+                },
+        });
+      }
     }
 
     return { railVehicles: rail, mapVehicles: markers };

@@ -3,6 +3,8 @@ import rateLimit from "express-rate-limit";
 import { z } from "zod";
 import { requireAuth, requireHost, requireMember } from "../auth.js";
 import { config } from "../config.js";
+import { toConvoyRef } from "../lib/adminAnalytics.js";
+import { emitAdminTelemetry } from "../lib/adminTelemetry.js";
 import { haversineM, projectAlongRoute } from "../lib/convoy.js";
 import { generateInviteCode } from "../lib/inviteCode.js";
 import { RateBucket } from "../lib/rateBucket.js";
@@ -258,6 +260,11 @@ export function createTripsRouter(io, pushService = null) {
       }
     }
 
+    emitAdminTelemetry(io, {
+      kind: "trip_created",
+      tripId: trip.id,
+      message: `New convoy ${toConvoyRef(trip.id)} created`,
+    });
     return res.status(201).json(trip);
   });
 
@@ -311,6 +318,13 @@ export function createTripsRouter(io, pushService = null) {
     });
 
     io.to(`trip:${trip.id}`).emit("members:changed", { tripId: trip.id });
+    if (!existing) {
+      emitAdminTelemetry(io, {
+        kind: "member_joined",
+        tripId: trip.id,
+        message: `Vehicle joined ${toConvoyRef(trip.id)}`,
+      });
+    }
     return res.json({ tripId: trip.id });
   });
 
@@ -362,6 +376,11 @@ export function createTripsRouter(io, pushService = null) {
         status: patch.status,
       });
       if (patch.status === "live") {
+        emitAdminTelemetry(io, {
+          kind: "trip_live",
+          tripId: req.trip.id,
+          message: `Convoy ${toConvoyRef(req.trip.id)} went live`,
+        });
         void notifyTripMembersPush(req.trip.id, req.user.id, {
           title: `Convoy started: ${req.trip.name}`,
           body: `${req.trip.origin} to ${req.trip.destination}. Tap to join the live map.`,
@@ -381,6 +400,11 @@ export function createTripsRouter(io, pushService = null) {
     await store.clearTripPositions(req.trip.id);
     io.to(`trip:${req.trip.id}`).emit("trip:status", { tripId: req.trip.id, status: "ended" });
     io.in(`trip:${req.trip.id}`).socketsLeave(`trip:${req.trip.id}`);
+    emitAdminTelemetry(io, {
+      kind: "trip_ended",
+      tripId: req.trip.id,
+      message: `Convoy ${toConvoyRef(req.trip.id)} ended`,
+    });
     return res.json({ ok: true });
   });
 
@@ -610,6 +634,11 @@ export function createTripsRouter(io, pushService = null) {
     });
     io.to(`trip:${req.trip.id}`).emit("message:new", msg);
     if (kind === "sos") {
+      emitAdminTelemetry(io, {
+        kind: "sos",
+        tripId: req.trip.id,
+        message: `Emergency SOS triggered in ${toConvoyRef(req.trip.id)}`,
+      });
       void notifyTripMembersPush(
         req.trip.id,
         req.user.id,
@@ -668,6 +697,11 @@ export function createTripsRouter(io, pushService = null) {
       status: "confirmed",
     });
     io.to(`trip:${req.trip.id}`).emit("stops:changed", { tripId: req.trip.id });
+    emitAdminTelemetry(io, {
+      kind: "stop_added",
+      tripId: req.trip.id,
+      message: `Pitstop added in ${toConvoyRef(req.trip.id)}`,
+    });
     void notifyTripMembersPush(req.trip.id, req.user.id, {
       title: `Pitstop Added: ${stop.name}`,
       body: stop.reason || "Confirmed stop on convoy route.",

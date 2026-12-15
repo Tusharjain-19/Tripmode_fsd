@@ -73,10 +73,6 @@ export function buildTrafficFeatures(
       const e = Math.min(edgeCount, endIdx);
       for (let i = s; i < e; i++) levels[i] = lvl;
     }
-  } else {
-    // Baseline road profile for static fallback polylines: highlight natural city approaches
-    const leadEdge = Math.min(edgeCount, Math.max(1, Math.round(edgeCount * 0.08)));
-    for (let i = 0; i < leadEdge; i++) levels[i] = "moderate";
   }
 
   // Upgrade levels near stopped/slow convoy members or incident locations
