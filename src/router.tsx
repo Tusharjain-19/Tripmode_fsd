@@ -8,34 +8,56 @@ import { useGlobalNotifications } from "./lib/notifications";
 import { HomePage } from "./pages/HomePage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 
-const CreateTripPage = lazyRetry(
-  () => import("./pages/CreateTripPage").then((m) => ({ default: m.CreateTripPage })),
-  "create",
-);
-const JoinTripPage = lazyRetry(
-  () => import("./pages/JoinTripPage").then((m) => ({ default: m.JoinTripPage })),
-  "join",
-);
-const LobbyPage = lazyRetry(
-  () => import("./pages/LobbyPage").then((m) => ({ default: m.LobbyPage })),
-  "lobby",
-);
-const LiveTripPage = lazyRetry(
-  () => import("./pages/LiveTripPage").then((m) => ({ default: m.LiveTripPage })),
-  "trip",
-);
-const SummaryPage = lazyRetry(
-  () => import("./pages/SummaryPage").then((m) => ({ default: m.SummaryPage })),
-  "summary",
-);
-const AdminPage = lazyRetry(
-  () => import("./pages/AdminPage").then((m) => ({ default: m.AdminPage })),
-  "admin",
-);
-const PrivacyPage = lazyRetry(
-  () => import("./pages/PrivacyPage").then((m) => ({ default: m.PrivacyPage })),
-  "privacy",
-);
+const loadCreateTrip = () =>
+  import("./pages/CreateTripPage").then((m) => ({ default: m.CreateTripPage }));
+const loadJoinTrip = () =>
+  import("./pages/JoinTripPage").then((m) => ({ default: m.JoinTripPage }));
+const loadLobby = () => import("./pages/LobbyPage").then((m) => ({ default: m.LobbyPage }));
+const loadLiveTrip = () =>
+  import("./pages/LiveTripPage").then((m) => ({ default: m.LiveTripPage }));
+const loadSummary = () => import("./pages/SummaryPage").then((m) => ({ default: m.SummaryPage }));
+const loadAdmin = () => import("./pages/AdminPage").then((m) => ({ default: m.AdminPage }));
+const loadPrivacy = () => import("./pages/PrivacyPage").then((m) => ({ default: m.PrivacyPage }));
+
+const prefetched = new Set<string>();
+export function prefetchRoute(path: string): void {
+  const key = path.split("?")[0] ?? "/";
+  const bucket = key.startsWith("/create")
+    ? "create"
+    : key.startsWith("/join")
+      ? "join"
+      : key.startsWith("/lobby")
+        ? "lobby"
+        : key.startsWith("/trip")
+          ? "trip"
+          : key.startsWith("/summary")
+            ? "summary"
+            : key.startsWith("/admin")
+              ? "admin"
+              : key.startsWith("/privacy")
+                ? "privacy"
+                : null;
+  if (!bucket || prefetched.has(bucket)) return;
+  prefetched.add(bucket);
+  const map: Record<string, () => Promise<unknown>> = {
+    create: loadCreateTrip,
+    join: loadJoinTrip,
+    lobby: loadLobby,
+    trip: loadLiveTrip,
+    summary: loadSummary,
+    admin: loadAdmin,
+    privacy: loadPrivacy,
+  };
+  void map[bucket]?.().catch(() => prefetched.delete(bucket));
+}
+
+const CreateTripPage = lazyRetry(loadCreateTrip, "create");
+const JoinTripPage = lazyRetry(loadJoinTrip, "join");
+const LobbyPage = lazyRetry(loadLobby, "lobby");
+const LiveTripPage = lazyRetry(loadLiveTrip, "trip");
+const SummaryPage = lazyRetry(loadSummary, "summary");
+const AdminPage = lazyRetry(loadAdmin, "admin");
+const PrivacyPage = lazyRetry(loadPrivacy, "privacy");
 
 function Lazy({ children }: { children: ReactNode }) {
   return <Suspense fallback={<LoadingScreen message="Loading page..." />}>{children}</Suspense>;

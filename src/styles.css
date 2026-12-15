@@ -145,8 +145,15 @@
   }
   button,
   a,
-  [role="button"] {
+  [role="button"],
+  input,
+  select,
+  textarea {
     touch-action: manipulation;
+  }
+  button:not(:disabled):active,
+  [role="button"]:active {
+    transform: scale(0.985);
   }
 }
 
@@ -178,7 +185,7 @@
 }
 
 .screen-in {
-  animation: screen-in 250ms var(--ease-standard) both;
+  animation: screen-in 140ms var(--ease-standard) both;
 }
 
 .pulse-halo {

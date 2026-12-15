@@ -62,13 +62,18 @@ function LiveAvatarPreview3D({ avatarId, colour }: { avatarId: AvatarId; colour:
       camera.lookAt(0, 0, 0.42);
 
       let envRT: import("three").WebGLRenderTarget | null = null;
-      try {
-        const pmrem = new THREE.PMREMGenerator(renderer);
-        envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
-        scene.environment = envRT.texture;
-        pmrem.dispose();
-      } catch {
-        // Fallback cleanly to direct lighting
+      const isCoarsePointer =
+        typeof window !== "undefined" &&
+        (window.matchMedia?.("(pointer: coarse)").matches ?? false);
+      if (!isCoarsePointer) {
+        try {
+          const pmrem = new THREE.PMREMGenerator(renderer);
+          envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
+          scene.environment = envRT.texture;
+          pmrem.dispose();
+        } catch {
+          // Fallback cleanly to direct lighting
+        }
       }
 
       scene.add(new THREE.HemisphereLight(0xf8fbff, 0x6f7680, 1.0));

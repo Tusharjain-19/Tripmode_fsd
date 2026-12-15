@@ -58,7 +58,7 @@ export function BottomSheet({
       aria-label="Convoy panel"
       className={cn(
         // Portrait mobile & tablet bottom sheet
-        "fixed inset-x-0 bottom-0 z-[30] mx-auto max-w-[560px] flex flex-col bg-surface shadow-3 rounded-t-[16px] pb-[env(safe-area-inset-bottom)] transition-[height] duration-250 ease-[cubic-bezier(0.2,0,0,1)]",
+        "fixed inset-x-0 bottom-0 z-[30] mx-auto max-w-[560px] flex flex-col bg-surface shadow-3 rounded-t-[16px] pb-[env(safe-area-inset-bottom)] transition-[height] duration-150 ease-[cubic-bezier(0.2,0,0,1)] will-change-[height]",
         SNAP_HEIGHT[snap],
         // Car display / compact landscape (wide >= 640px & landscape & short height)
         "sm:[@media(orientation:landscape)_and_(max-height:560px)]:inset-y-0 sm:[@media(orientation:landscape)_and_(max-height:560px)]:right-auto sm:[@media(orientation:landscape)_and_(max-height:560px)]:left-0 sm:[@media(orientation:landscape)_and_(max-height:560px)]:mx-0 sm:[@media(orientation:landscape)_and_(max-height:560px)]:w-[320px] sm:[@media(orientation:landscape)_and_(max-height:560px)]:h-[100dvh] sm:[@media(orientation:landscape)_and_(max-height:560px)]:rounded-none",

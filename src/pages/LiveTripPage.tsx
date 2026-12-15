@@ -762,16 +762,6 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
           isMe: b.m.userId === uid,
           accuracyM: 15,
           online: b.online,
-          onClick:
-            b.m.userId === uid
-              ? () => setAvatarOpen(true)
-              : () => {
-                  setCamera("free");
-                  setFocusTarget({ lng: b.lng, lat: b.lat, key: Date.now() });
-                  setToast(
-                    `${b.m.displayName} · ${b.m.vehicleLabel} · ${b.speedKmh} km/h (${status})`,
-                  );
-                },
         });
       }
     }
@@ -1393,6 +1383,54 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
     ? fmtArrivalClock(navState.eta)
     : fmtArrivalClock(new Date(Date.now() + Math.max(15, baseRoute.km) * 60_000));
 
+  const nearbyPoisRef = useRef(nearbyPois);
+  nearbyPoisRef.current = nearbyPois;
+
+  const handleVehicleSelect = useCallback(
+    (v: VehicleMarker) => {
+      if (v.isMe || v.id === uid) {
+        setAvatarOpen(true);
+        return;
+      }
+      setCamera("free");
+      setFocusTarget({ lng: v.lng, lat: v.lat, key: Date.now() });
+      setToast(`${v.label} · ${v.vehicleLabel ?? ""} · ${v.speedKmh ?? 0} km/h (${v.status})`);
+    },
+    [uid],
+  );
+
+  const handleSelectPoi = useCallback((poi: MapPoi) => {
+    const match = nearbyPoisRef.current.find((n) => n.id === poi.id);
+    if (match) setSelectedPoi(match);
+    setFocusTarget({ lng: poi.lng, lat: poi.lat, key: Date.now() });
+  }, []);
+
+  const handleQualityDowngrade = useCallback(() => {
+    setToast("Switched to 2D vehicle icons for smoother frame rate");
+  }, []);
+
+  const mapWaypoints = useMemo(() => {
+    if (!trip.waypoints?.length && !diversionTarget?.viaStop) return undefined;
+    return [
+      ...(diversionTarget?.viaStop && diversionTarget.coord
+        ? [
+            {
+              id: "via-stop",
+              name: diversionTarget.label,
+              lng: diversionTarget.coord[0],
+              lat: diversionTarget.coord[1],
+            },
+          ]
+        : []),
+      ...(trip.waypoints ?? []).map((w, i) => ({
+        id: String(i + 1),
+        name: w.name,
+        lng: w.lng,
+        lat: w.lat,
+      })),
+    ];
+  }, [diversionTarget, trip.waypoints]);
+
   return (
     <div className="relative h-[100dvh] w-screen overflow-hidden bg-surface-dim">
       {/* Full-viewport Map Canvas */}
@@ -1406,47 +1444,21 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
           alternativeCallouts={alternativeCallouts}
           onSelectAlternative={handleSelectAlternative}
           vehicles={mapVehicles}
+          onVehicleSelect={handleVehicleSelect}
           stops={mapStops}
           pois={mapPois}
-          onSelectPoi={(poi) => {
-            const match = nearbyPois.find((n) => n.id === poi.id);
-            if (match) setSelectedPoi(match);
-            setFocusTarget({ lng: poi.lng, lat: poi.lat, key: Date.now() });
-          }}
+          onSelectPoi={handleSelectPoi}
           sosMarker={sosMarker}
           focusTarget={focusTarget}
           routeFitTrigger={routeFitTrigger}
           recenterTrigger={recenterKey}
-          {...(trip.waypoints || diversionTarget?.coord
-            ? {
-                waypoints: [
-                  ...(diversionTarget?.viaStop && diversionTarget.coord
-                    ? [
-                        {
-                          id: "via-stop",
-                          name: diversionTarget.label,
-                          lng: diversionTarget.coord[0],
-                          lat: diversionTarget.coord[1],
-                        },
-                      ]
-                    : []),
-                  ...(trip.waypoints ?? []).map((w, i) => ({
-                    id: String(i + 1),
-                    name: w.name,
-                    lng: w.lng,
-                    lat: w.lat,
-                  })),
-                ],
-              }
-            : {})}
+          {...(mapWaypoints ? { waypoints: mapWaypoints } : {})}
           camera={camera}
           onCameraChange={setCamera}
           meId={uid}
           showRecenter={false}
           qualityPref={qualityPref}
-          onQualityDowngrade={() =>
-            setToast("Switched to 2D vehicle icons for smoother frame rate")
-          }
+          onQualityDowngrade={handleQualityDowngrade}
         />
       </div>
 
@@ -2274,7 +2286,7 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
             : "hidden sm:[@media(orientation:landscape)_and_(max-height:560px)]:flex lg:flex lg:bottom-10 sm:[@media(orientation:landscape)_and_(max-height:560px)]:bottom-8",
         )}
       >
-        {camera !== "follow" && (
+        {camera !== "follow" ? (
           <button
             type="button"
             aria-label="Re-centre map to my vehicle"
@@ -2284,11 +2296,28 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
               setCamera("follow");
               setRecenterKey((k) => k + 1);
             }}
-            className="inline-flex h-11 items-center gap-1.5 rounded-full border border-primary/50 bg-surface px-4 text-[13px] font-semibold text-primary ring-2 ring-primary/25 shadow-3 hover:bg-surface-variant active:scale-[0.98] cursor-pointer transition-all"
+            className="inline-flex h-11 items-center gap-1.5 rounded-full border border-primary/50 bg-surface px-4 text-[13px] font-semibold text-primary ring-2 ring-primary/25 shadow-3 hover:bg-surface-variant active:scale-[0.97] cursor-pointer transition-colors"
           >
             <Icon name="my_location" className="text-[19px] text-primary" />
             <span>Re-centre</span>
           </button>
+        ) : (
+          (railVehicles.length > 1 || activeCoords.length >= 2) && (
+            <button
+              type="button"
+              aria-label="Show all convoy vehicles on map"
+              onClick={() => {
+                unlockVoice();
+                setFocusTarget(null);
+                setCamera("overview");
+                setRecenterKey((k) => k + 1);
+              }}
+              className="inline-flex h-10 items-center gap-1.5 rounded-full border border-outline bg-surface/95 px-3.5 text-[12px] font-medium text-on-surface shadow-2 hover:bg-surface-variant active:scale-[0.97] cursor-pointer transition-colors"
+            >
+              <Icon name="groups" className="text-[17px] text-primary" />
+              <span>Fit all ({railVehicles.length})</span>
+            </button>
+          )
         )}
 
         <div className="flex items-center gap-2">
@@ -2327,7 +2356,14 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
 
               <button
                 type="button"
-                onClick={() => setSnap(snap === "peek" ? "half" : "peek")}
+                onClick={() => {
+                  if (snap === "peek") {
+                    setTab("convoy");
+                    setSnap("half");
+                  } else {
+                    setSnap("peek");
+                  }
+                }}
                 className="flex-1 min-w-0 text-left px-1 cursor-pointer"
               >
                 <div className="text-[19px] font-semibold leading-tight text-formation tabular-nums truncate">

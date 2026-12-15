@@ -49,11 +49,11 @@ export function QuickVehicleStrip({
         </button>
       </div>
 
-      {/* 1-tap horizontal Car & Bike chips */}
+      {/* 1-tap Car & Bike grid (all 8 vehicles visible immediately on mobile & laptop) */}
       <div
         role="listbox"
         aria-label="Choose car or bike"
-        className="flex gap-2 overflow-x-auto no-scrollbar pb-0.5"
+        className="grid grid-cols-4 sm:grid-cols-8 gap-1.5 sm:gap-2 pb-0.5"
       >
         {AVATARS.map((av) => {
           const active = av.id === value.avatarId;
@@ -71,14 +71,18 @@ export function QuickVehicleStrip({
                 });
               }}
               className={cn(
-                "shrink-0 flex flex-col items-center gap-1 rounded-[12px] px-2.5 py-2 w-[78px] border-2 transition-all cursor-pointer",
+                "flex flex-col items-center gap-1 rounded-[12px] px-1.5 py-2 border-2 transition-colors active:scale-[0.97] cursor-pointer min-w-0",
                 active
                   ? "border-primary bg-primary-container/70 text-primary shadow-1"
                   : "border-transparent bg-surface text-on-surface hover:bg-surface-variant",
               )}
             >
-              <img src={av.thumbUrl} alt={av.label} className="h-9 w-9 object-contain" />
-              <span className="text-[11px] font-medium truncate w-full text-center">
+              <img
+                src={av.thumbUrl}
+                alt={av.label}
+                className="h-8 w-8 sm:h-9 sm:w-9 object-contain"
+              />
+              <span className="text-[10.5px] sm:text-[11px] font-medium truncate w-full text-center">
                 {av.label}
               </span>
             </button>

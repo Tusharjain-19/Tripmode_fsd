@@ -4,7 +4,7 @@ import * as maplibregl from "maplibre-gl";
 import { setWorkerUrl, type GeoJSONSource, type Map as MLMap, type Marker } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { Component, useEffect, useRef, useState, type ReactNode } from "react";
+import { Component, memo, useEffect, useRef, useState, type ReactNode } from "react";
 import type { AvatarId } from "@/lib/avatars";
 import type { LngLat } from "@/lib/geo";
 import type { TrafficFeature } from "@/lib/traffic";
@@ -197,6 +197,7 @@ export type ConvoyMapProps = {
   alternativeCallouts?: AlternativeCallout[];
   onSelectAlternative?: (index: number) => void;
   vehicles?: VehicleMarker[];
+  onVehicleSelect?: (vehicle: VehicleMarker) => void;
   stops?: MapStop[];
   waypoints?: MapWaypoint[];
   previewPins?: PreviewPin[];
@@ -218,13 +219,13 @@ export type ConvoyMapProps = {
   className?: string;
 };
 
-export function ConvoyMap(props: ConvoyMapProps) {
+export const ConvoyMap = memo(function ConvoyMap(props: ConvoyMapProps) {
   return (
     <MapErrorBoundary className={props.className}>
       {(force2D) => <ConvoyMapInner {...props} force2D={force2D} />}
     </MapErrorBoundary>
   );
-}
+});
 
 function ConvoyMapInner({
   mode = "preview",
@@ -235,6 +236,7 @@ function ConvoyMapInner({
   alternativeCallouts = [],
   onSelectAlternative,
   vehicles = [],
+  onVehicleSelect,
   stops = [],
   waypoints = [],
   previewPins = [],
@@ -276,6 +278,8 @@ function ConvoyMapInner({
   });
   const [fpsLow, setFpsLow] = useState(false);
   const [contextLost, setContextLost] = useState(false);
+  const onVehicleSelectRef = useRef(onVehicleSelect);
+  onVehicleSelectRef.current = onVehicleSelect;
   const altClickBoundRef = useRef(false);
   const lastCameraSyncRef = useRef<{
     camera: CameraMode;
@@ -734,31 +738,37 @@ function ConvoyMapInner({
     if (!m) return;
     let cancelled = false;
 
-    const mapped: VehicleState3D[] = vehicles.map((v) => ({
-      id: v.id,
-      avatar: v.avatarId ?? "puck",
-      colour: v.avatarColour ?? VEHICLE_HEX[v.color],
-      lng: v.lng,
-      lat: v.lat,
-      headingDeg: v.heading ?? 0,
-      status: v.status,
-      label: v.label,
-      ...(v.vehicleLabel ? { vehicleLabel: v.vehicleLabel } : {}),
-      ...(v.speedKmh !== undefined ? { speedKmh: v.speedKmh } : {}),
-      ...(v.gapText ? { gapText: v.gapText } : {}),
-      isMe: Boolean(v.isMe || v.id === meId),
-      online: v.online !== false,
-      ...(v.accuracyM != null ? { accuracyM: v.accuracyM } : {}),
-      ...(v.onClick ? { onClick: v.onClick } : {}),
-    }));
+    const mapped: VehicleState3D[] = vehicles.map((v) => {
+      const clickHandler =
+        v.onClick ??
+        (onVehicleSelectRef.current ? () => onVehicleSelectRef.current?.(v) : undefined);
+      return {
+        id: v.id,
+        avatar: v.avatarId ?? "puck",
+        colour: v.avatarColour ?? VEHICLE_HEX[v.color],
+        lng: v.lng,
+        lat: v.lat,
+        headingDeg: v.heading ?? 0,
+        status: v.status,
+        label: v.label,
+        ...(v.vehicleLabel ? { vehicleLabel: v.vehicleLabel } : {}),
+        ...(v.speedKmh !== undefined ? { speedKmh: v.speedKmh } : {}),
+        ...(v.gapText ? { gapText: v.gapText } : {}),
+        isMe: Boolean(v.isMe || v.id === meId),
+        online: v.online !== false,
+        ...(v.accuracyM != null ? { accuracyM: v.accuracyM } : {}),
+        ...(clickHandler ? { onClick: clickHandler } : {}),
+      };
+    });
 
     const use3dNow = shouldUse3D && (mode === "live" || m.getZoom() >= 13);
     const followNow = mode === "live" && camera === "follow";
 
     if (use3dNow) {
-      layer2dRef.current?.dispose();
-      layer2dRef.current = null;
+      // Keep 2D vehicle pins visible until 3D models finish loading so mobile never shows an empty map
       if (!layer3dRef.current) {
+        if (!layer2dRef.current) layer2dRef.current = new VehicleLayer2D(m);
+        layer2dRef.current.syncAll(mapped);
         void import("./map/VehicleLayer3D").then(({ VehicleLayer3D }) => {
           if (cancelled || !mapRef.current) return;
           const layer = new VehicleLayer3D();
@@ -766,6 +776,8 @@ function ConvoyMapInner({
           const add = () => {
             if (cancelled || !mapRef.current) return;
             try {
+              layer2dRef.current?.dispose();
+              layer2dRef.current = null;
               if (!mapRef.current.getLayer("vehicles-3d")) {
                 mapRef.current.addLayer(layer);
               }
@@ -779,6 +791,8 @@ function ConvoyMapInner({
           else mapRef.current.once("style.load", add);
         });
       } else {
+        layer2dRef.current?.dispose();
+        layer2dRef.current = null;
         layer3dRef.current.syncAll(mapped, { followMode: followNow });
       }
     } else {
@@ -1052,10 +1066,10 @@ function ConvoyMapInner({
           [maxX, maxY],
         ],
         {
-          padding: mode === "preview" ? 56 : 80,
+          padding: mode === "preview" ? 56 : { top: 108, bottom: 136, left: 48, right: 48 },
           pitch: 0,
           bearing: 0,
-          maxZoom: 14,
+          maxZoom: 15,
           duration: reducedMotion ? 0 : 400,
         },
       );

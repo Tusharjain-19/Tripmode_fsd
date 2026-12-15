@@ -6,6 +6,7 @@ import { ensureGuest, useSession } from "@/lib/auth";
 import { useTrip } from "@/lib/trip-store";
 import { useMembers, useRestoreTrip } from "@/lib/trip-sync";
 import { cn } from "@/lib/utils";
+import { prefetchRoute } from "@/router";
 import { useTripStore } from "@/store/tripStore";
 
 const ALLOWED_CHAR = /^[A-HJ-NP-Z2-9]$/;
@@ -128,7 +129,11 @@ export function HomePage() {
                   {activeName}
                 </div>
               </div>
-              <Link to={activeTarget} className="shrink-0">
+              <Link
+                to={activeTarget}
+                onPointerDown={() => prefetchRoute(activeTarget)}
+                className="shrink-0"
+              >
                 <Button>
                   <span>Rejoin</span>
                   <Icon name="arrow_forward" className="text-[18px]" />
@@ -154,7 +159,7 @@ export function HomePage() {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Link to="/create" className="w-full">
+              <Link to="/create" onPointerDown={() => prefetchRoute("/create")} className="w-full">
                 <Button className="w-full">
                   <Icon name="add_road" />
                   Start a Convoy
