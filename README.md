@@ -1,5 +1,8 @@
 # Trip Mode — Collaborative Multi-Vehicle Convoy Platform
 
+[![Download Android APK](https://img.shields.io/badge/Download_APK-v1.0.4_(3.6_MB)-1A73E8?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Tusharjain-19/Tripmode_fsd/raw/main/mobile/release/tripmode-release.apk)
+[![Open Live Web App](https://img.shields.io/badge/Open_Web_App-tripmode--fsd-0D9488?style=for-the-badge&logo=googlechrome&logoColor=white)](https://tripmode-fsd.onrender.com)
+
 > **Semester IV Full Stack (MERN) Project** — Real-time, zero-signup, privacy-first convoy navigation built with **MongoDB, Express 5, React 19, Node.js, and Socket.IO**.
 
 ---
@@ -133,6 +136,10 @@ npm install
 # 3. Run Frontend (http://localhost:5173) + Backend (http://localhost:5000)
 npm run dev
 ```
+
+### Android App Download
+- **Direct APK Install (v1.0.4 · 3.6 MB):** [Download `tripmode-release.apk`](https://github.com/Tusharjain-19/Tripmode_fsd/raw/main/mobile/release/tripmode-release.apk) (or local path [`mobile/release/tripmode-release.apk`](./mobile/release/tripmode-release.apk))
+- **Play Store Bundle:** [`mobile/release/tripmode-release.aab`](./mobile/release/tripmode-release.aab)
 
 ### Useful Scripts
 - **Health Check:** `GET http://localhost:5000/api/health` (confirms `"database": "mongodb"` or `"in-memory"`).

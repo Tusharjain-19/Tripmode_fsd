@@ -311,6 +311,8 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
   const [diversionTarget, setDiversionTarget] = useState<{
     label: string;
     isSos?: boolean;
+    viaStop?: boolean;
+    coord?: LngLat;
   } | null>(null);
   const [focusTarget, setFocusTarget] = useState<{
     lng: number;
@@ -1113,79 +1115,102 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
     }
   };
 
-  /** Route directly inside Trip Mode to a target coordinate (SOS person, Petrol Pump, or searched place). */
+  /**
+   * Route directly inside Trip Mode to a target coordinate:
+   * - For stops (EV charger, petrol pump, searched place): 2-leg route
+   *   `currentLocation -> stop -> originalDestination`.
+   * - For SOS emergencies: direct `currentLocation -> SOS person`.
+   */
   const navigateToInApp = useCallback(
     async (target: LngLat, label: string, isSos = false) => {
       const origin: LngLat = activeFix
         ? [activeFix.lng, activeFix.lat]
         : (activeCoords[0] ?? [75.7873, 26.9124]);
+      const mainDest = baseRoute.coords[baseRoute.coords.length - 1];
+      const isViaStop = !isSos && Boolean(mainDest) && haversineM(target, mainDest!) > 120;
+      const finalDest = isViaStop && mainDest ? mainDest : target;
+      const viaWaypoints = isViaStop ? [target] : [];
 
-      setDiversionTarget({ label, isSos });
+      setDiversionTarget({ label, isSos, viaStop: isViaStop, coord: target });
       setActiveSos(null);
       setRouteSearchOpen(false);
       setFocusTarget({ lng: target[0], lat: target[1], key: Date.now() });
 
-      try {
-        const qs = new URLSearchParams({
-          from: `${origin[0]},${origin[1]}`,
-          to: `${target[0]},${target[1]}`,
-        });
-        const list = await apiFetch<GeoRoutePayload[]>(`/api/geo/route?${qs}`);
-        const picked = list?.[0];
-        const pickedCoords = extractCoords(picked?.geometry);
-        if (picked && pickedCoords.length > 1) {
-          setActiveCoords(pickedCoords);
-          setActiveSpans(picked.traffic);
-          navEngineRef.current = new NavigationEngine({
-            ...picked,
-            geometry: pickedCoords,
-            destinationName: label,
-          });
-          if (mode === "demo") {
-            setDemoState((prev) => ({ ...prev, alongKm: 0 }));
-          }
-          setCamera("follow");
-          speak(`Navigating to ${label}`, isSos ? "sos" : "maneuver");
-          setToast(`Navigating inside app to ${label}`);
-          return;
-        }
-      } catch {
-        // Fallback to client OSRM or direct vector line
+      const qs = new URLSearchParams();
+      if (isViaStop && mainDest) {
+        qs.set("waypoints", [origin, target, mainDest].map((p) => `${p[0]},${p[1]}`).join(";"));
+      } else {
+        qs.set("from", `${origin[0]},${origin[1]}`);
+        qs.set("to", `${target[0]},${target[1]}`);
       }
 
+      const backendPromise = apiFetch<GeoRoutePayload[]>(`/api/geo/route?${qs}`).then((list) => {
+        const picked = list?.[0];
+        const pickedCoords = extractCoords(picked?.geometry);
+        if (!picked || pickedCoords.length < 2) throw new Error("No backend route");
+        return { kind: "backend" as const, picked, pickedCoords };
+      });
+
+      const directPromise = fetchGuidance(origin, finalDest, viaWaypoints).then((g) => {
+        if (g.geometry.length < 2) throw new Error("No OSRM guidance");
+        return { kind: "direct" as const, g };
+      });
+
+      const destLabel = isViaStop ? trip.destination : label;
+      const spokenMsg = isViaStop
+        ? `Routing via ${label} to ${trip.destination}`
+        : `Navigating to ${label}`;
+      const toastMsg = isViaStop
+        ? `Stop added: ${label} → ${trip.destination}`
+        : `Navigating inside app to ${label}`;
+
       try {
-        const g = await fetchGuidance(origin, target);
-        if (g.geometry.length > 1) {
-          setActiveCoords(g.geometry);
+        const winner = await Promise.any([backendPromise, directPromise]);
+        if (winner.kind === "backend") {
+          setActiveCoords(winner.pickedCoords);
+          setActiveSpans(winner.picked.traffic);
           navEngineRef.current = new NavigationEngine({
-            geometry: g.geometry,
-            distanceM: g.distanceM,
-            durationS: g.durationS,
-            legs: g.legs,
-            destinationName: label,
+            ...winner.picked,
+            geometry: winner.pickedCoords,
+            destinationName: destLabel,
           });
-          if (mode === "demo") {
-            setDemoState((prev) => ({ ...prev, alongKm: 0 }));
-          }
-          setCamera("follow");
-          speak(`Navigating to ${label}`, isSos ? "sos" : "maneuver");
-          setToast(`Navigating inside app to ${label}`);
-          return;
+        } else {
+          setActiveCoords(winner.g.geometry);
+          setActiveSpans(undefined);
+          navEngineRef.current = new NavigationEngine({
+            geometry: winner.g.geometry,
+            distanceM: winner.g.distanceM,
+            durationS: winner.g.durationS,
+            legs: winner.g.legs,
+            destinationName: destLabel,
+          });
         }
+        if (mode === "demo") {
+          setDemoState((prev) => ({ ...prev, alongKm: 0 }));
+        }
+        setCamera("follow");
+        speak(spokenMsg, isSos ? "sos" : "maneuver");
+        setToast(toastMsg);
+        return;
       } catch {
         // Straight-line vector fallback when offline
       }
 
-      const fallbackGeom: LngLat[] = [origin, target];
+      const fallbackGeom: LngLat[] =
+        isViaStop && mainDest ? [origin, target, mainDest] : [origin, target];
       setActiveCoords(fallbackGeom);
       navEngineRef.current = new NavigationEngine({
         geometry: fallbackGeom,
-        destinationName: label,
+        destinationName: destLabel,
       });
       setCamera("follow");
-      setToast(`Direct heading set to ${label}`);
+      setToast(
+        isViaStop
+          ? `Direct heading set via ${label} → ${trip.destination}`
+          : `Direct heading set to ${label}`,
+      );
     },
-    [activeCoords, activeFix, mode],
+    [activeCoords, activeFix, baseRoute.coords, mode, trip.destination],
   );
 
   const resumeMainRoute = useCallback(() => {
@@ -1361,14 +1386,26 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
           focusTarget={focusTarget}
           routeFitTrigger={routeFitTrigger}
           recenterTrigger={recenterKey}
-          {...(trip.waypoints
+          {...(trip.waypoints || diversionTarget?.coord
             ? {
-                waypoints: trip.waypoints.map((w, i) => ({
-                  id: String(i + 1),
-                  name: w.name,
-                  lng: w.lng,
-                  lat: w.lat,
-                })),
+                waypoints: [
+                  ...(diversionTarget?.viaStop && diversionTarget.coord
+                    ? [
+                        {
+                          id: "via-stop",
+                          name: diversionTarget.label,
+                          lng: diversionTarget.coord[0],
+                          lat: diversionTarget.coord[1],
+                        },
+                      ]
+                    : []),
+                  ...(trip.waypoints ?? []).map((w, i) => ({
+                    id: String(i + 1),
+                    name: w.name,
+                    lng: w.lng,
+                    lat: w.lat,
+                  })),
+                ],
               }
             : {})}
           camera={camera}
@@ -1618,19 +1655,23 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
             </div>
           )}
           {diversionTarget && (
-            <div className="inline-flex items-center gap-2 rounded-full bg-surface border border-outline px-3 py-1.5 text-[12px] font-medium text-on-surface shadow-2">
+            <div className="pointer-events-auto inline-flex flex-wrap items-center gap-2 rounded-full bg-surface border border-primary/40 px-3 py-1.5 text-[12px] font-medium text-on-surface shadow-2">
               <Icon
                 name={diversionTarget.isSos ? "sos" : "directions"}
                 className={cn(
                   "text-[16px]",
-                  diversionTarget.isSos ? "text-[#D93025]" : "text-primary",
+                  diversionTarget.isSos ? "text-separated" : "text-primary",
                 )}
               />
-              <span className="truncate max-w-[170px]">To {diversionTarget.label}</span>
+              <span className="truncate max-w-[200px]">
+                {diversionTarget.viaStop
+                  ? `Via ${diversionTarget.label} → ${trip.destination}`
+                  : `To ${diversionTarget.label}`}
+              </span>
               <button
                 type="button"
                 onClick={resumeMainRoute}
-                className="text-primary font-semibold hover:underline cursor-pointer"
+                className="rounded-full bg-primary-container text-primary px-2.5 py-0.5 font-semibold hover:brightness-95 cursor-pointer"
               >
                 Resume main route
               </button>
@@ -1819,7 +1860,7 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
                           className="flex-1 h-8 rounded-full bg-primary text-on-primary text-[11px] font-medium hover:bg-primary-hover cursor-pointer flex items-center justify-center gap-1"
                         >
                           <Icon name="directions" className="text-[14px]" />
-                          <span>Go</span>
+                          <span>Start</span>
                         </button>
                         <button
                           type="button"
@@ -1944,7 +1985,7 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
                         onClick={() => void navigateToInApp(hit.lngLat, hit.name)}
                         className="h-7 rounded-full bg-primary px-2.5 text-[11px] font-medium text-on-primary cursor-pointer"
                       >
-                        Go
+                        Start
                       </button>
                       <button
                         type="button"
@@ -2254,6 +2295,23 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
               </button>
             </div>
 
+            {diversionTarget && (
+              <div className="flex items-center justify-between gap-2 rounded-[10px] bg-primary-container/60 border border-primary/25 px-3 py-1.5 text-[12px]">
+                <span className="font-medium text-on-surface truncate">
+                  {diversionTarget.viaStop
+                    ? `Via ${diversionTarget.label} → ${trip.destination}`
+                    : `Detour to ${diversionTarget.label}`}
+                </span>
+                <button
+                  type="button"
+                  onClick={resumeMainRoute}
+                  className="shrink-0 font-semibold text-primary hover:underline cursor-pointer"
+                >
+                  Resume main route
+                </button>
+              </div>
+            )}
+
             {/* Convoy / Chat / Stops Tabs (collapsed on mobile peek so the Google Maps trip bar stays compact) */}
             <div
               className={cn(
@@ -2396,6 +2454,13 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
             stops={stops}
             isHost={isHost}
             activeCategory={activeCategory}
+            activeViaStopLabel={diversionTarget?.viaStop ? diversionTarget.label : null}
+            onResumeMainRoute={resumeMainRoute}
+            onStartStop={(s) => {
+              if (s.lng != null && s.lat != null) {
+                void navigateToInApp([s.lng, s.lat], s.name);
+              }
+            }}
             onSelectCategory={(cat) => void handleCategoryFilter(cat)}
             onAddStop={(name) =>
               createStopRemote(

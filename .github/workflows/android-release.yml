@@ -4,10 +4,12 @@ on:
   push:
     branches: [main]
     paths:
+      - ".github/workflows/android-release.yml"
       - "src/**"
       - "public/**"
       - "mobile/android/**"
       - "capacitor.config.ts"
+      - "vite.config.ts"
       - "package.json"
   workflow_dispatch:
 
@@ -19,13 +21,15 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "24"
           cache: "npm"
 
       - uses: actions/setup-java@v4
         with:
           distribution: "temurin"
           java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v4
 
       - name: Install dependencies and verify checks
         run: |
@@ -44,9 +48,11 @@ jobs:
 
       - name: Run Android unit tests and build unsigned Prod AAB/APK
         working-directory: mobile/android
+        env:
+          APP_LINK_HOST: tripmode-fsd.onrender.com
         run: |
           chmod +x gradlew
-          ./gradlew :app:testProdDebugUnitTest :app:assembleProdRelease :app:bundleProdRelease
+          ./gradlew --no-daemon :app:testProdDebugUnitTest :app:assembleProdRelease :app:bundleProdRelease
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4

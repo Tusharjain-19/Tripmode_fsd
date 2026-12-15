@@ -57,7 +57,7 @@ Free-tier limits change — check each provider's pricing page before relying on
 ### C1. `.env` in project root
 
 ```env
-MONGODB_URI=mongodb+srv://tripmode_app:YOURPASS@tripmode-cluster.xxxxx.mongodb.net/tripmode?retryWrites=true&w=majority
+MONGODB_URI=mongodb+srv://<username>:<db_password>@<cluster>.mongodb.net/tripmode?retryWrites=true&w=majority
 ```
 
 ### C2. `.gitignore` (do this BEFORE your first commit)

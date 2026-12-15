@@ -8,6 +8,9 @@ export function StopsPanel({
   stops,
   isHost,
   activeCategory,
+  activeViaStopLabel,
+  onResumeMainRoute,
+  onStartStop,
   onSelectCategory,
   onAddStop,
   onSuggestFromChat,
@@ -17,6 +20,9 @@ export function StopsPanel({
   stops: TripStop[];
   isHost: boolean;
   activeCategory?: PlaceCategory | null;
+  activeViaStopLabel?: string | null;
+  onResumeMainRoute?: () => void;
+  onStartStop?: (stop: TripStop) => void;
   onSelectCategory?: (cat: PlaceCategory) => void;
   onAddStop: (name: string) => Promise<void>;
   onSuggestFromChat: () => Promise<void>;
@@ -40,6 +46,22 @@ export function StopsPanel({
 
   return (
     <div className="space-y-3">
+      {activeViaStopLabel && onResumeMainRoute && (
+        <div className="flex items-center justify-between gap-2 rounded-[12px] bg-primary-container/60 border border-primary/30 px-3 py-2.5">
+          <div className="min-w-0">
+            <div className="text-[11px] font-medium uppercase tracking-wide text-primary">
+              Active detour stop
+            </div>
+            <div className="text-[13px] font-medium text-on-surface truncate">
+              Via {activeViaStopLabel}
+            </div>
+          </div>
+          <Button onClick={onResumeMainRoute} className="h-8 px-3 text-[12px] shrink-0">
+            Resume main route
+          </Button>
+        </div>
+      )}
+
       {onSelectCategory && (
         <div className="space-y-1.5">
           <div className="text-[12px] font-medium text-on-surface-muted">
@@ -108,20 +130,32 @@ export function StopsPanel({
                   {s.reason || "Convoy pitstop"} · {s.status}
                 </div>
               </div>
-              {isHost && s.status === "suggested" && (
-                <div className="flex gap-1.5 shrink-0">
-                  <Button className="h-8 px-3 text-[12px]" onClick={() => void onConfirm(s)}>
-                    Accept
-                  </Button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {onStartStop && s.lng != null && s.lat != null && (
                   <Button
-                    variant="text"
-                    className="h-8 px-2 text-[12px] text-on-surface-muted"
-                    onClick={() => void onDismiss(s)}
+                    variant="tonal"
+                    className="h-8 px-3 text-[12px]"
+                    onClick={() => onStartStop(s)}
                   >
-                    Dismiss
+                    <Icon name="navigation" className="text-[14px]" />
+                    Start
                   </Button>
-                </div>
-              )}
+                )}
+                {isHost && s.status === "suggested" && (
+                  <>
+                    <Button className="h-8 px-3 text-[12px]" onClick={() => void onConfirm(s)}>
+                      Accept
+                    </Button>
+                    <Button
+                      variant="text"
+                      className="h-8 px-2 text-[12px] text-on-surface-muted"
+                      onClick={() => void onDismiss(s)}
+                    >
+                      Dismiss
+                    </Button>
+                  </>
+                )}
+              </div>
             </li>
           ))}
         </ul>
