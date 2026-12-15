@@ -9,7 +9,11 @@ class SoundSynthesizer {
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (AudioCtx) {
-        this.ctx = new AudioCtx();
+        try {
+          this.ctx = new AudioCtx({ latencyHint: "playback" });
+        } catch {
+          this.ctx = new AudioCtx();
+        }
       }
     }
     if (this.ctx && this.ctx.state === "suspended") {
@@ -95,6 +99,46 @@ class SoundSynthesizer {
 
         osc.start(now + idx * 0.1);
         osc.stop(now + idx * 0.1 + 0.26);
+      });
+    } catch {
+      // ignore
+    }
+  }
+
+  /**
+   * Gentle, recognizable convoy call-sign siren for incoming SOS alerts.
+   * Uses a moderate 0.15 peak gain and smooth sine/triangle cadence (660Hz <-> 880Hz)
+   * so it alerts cleanly over background music without harshly blasting speakers.
+   */
+  sosSiren() {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime;
+      const steps = [
+        { freq: 659.25, start: 0, dur: 0.17 },
+        { freq: 880.0, start: 0.17, dur: 0.17 },
+        { freq: 659.25, start: 0.36, dur: 0.17 },
+        { freq: 880.0, start: 0.53, dur: 0.17 },
+        { freq: 659.25, start: 0.72, dur: 0.17 },
+        { freq: 987.77, start: 0.89, dur: 0.24 },
+      ];
+      steps.forEach(({ freq, start, dur }) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(freq, now + start);
+
+        gain.gain.setValueAtTime(0.001, now + start);
+        gain.gain.exponentialRampToValueAtTime(0.15, now + start + 0.025);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + start + dur);
+
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+
+        osc.start(now + start);
+        osc.stop(now + start + dur + 0.01);
       });
     } catch {
       // ignore

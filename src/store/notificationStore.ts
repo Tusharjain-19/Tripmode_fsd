@@ -261,6 +261,9 @@ export const useNotificationStore = create<NotificationStoreState>((set, get) =>
     }
 
     if (input.category === "chat" && state.prefs.quietChat && state.chatOpen && !tabHidden) {
+      if (input.speakText && state.prefs.voiceEnabled && !isVoiceMuted()) {
+        speak(input.speakText, "convoy");
+      }
       return null;
     }
 
@@ -327,8 +330,8 @@ export const useNotificationStore = create<NotificationStoreState>((set, get) =>
     // Sound feedback
     if (!input.skipSound && (isCritical || state.prefs.soundEnabled)) {
       if (input.category === "sos") {
-        soundFx.alertChime();
-        if (typeof navigator !== "undefined") navigator.vibrate?.([200, 100, 200]);
+        soundFx.sosSiren();
+        if (typeof navigator !== "undefined") navigator.vibrate?.([220, 90, 220, 90, 280]);
       } else if (input.category === "alert" || input.category === "stop") {
         soundFx.alertChime();
         if (input.category === "alert" && typeof navigator !== "undefined") {

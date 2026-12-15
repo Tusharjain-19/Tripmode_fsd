@@ -140,4 +140,37 @@ describe("notificationStore", () => {
       vi.useRealTimers();
     }
   });
+
+  it("triggers sosSiren on SOS alerts and speaks incoming chat even when chat sheet is open", async () => {
+    const soundMod = await import("@/lib/sound");
+    const voiceMod = await import("@/lib/voice");
+    const sirenSpy = vi.spyOn(soundMod.soundFx, "sosSiren").mockImplementation(() => {});
+    const speakSpy = vi.spyOn(voiceMod, "speak").mockImplementation(() => {});
+
+    try {
+      const store = useNotificationStore.getState();
+      store.setChatOpen(true);
+      const suppressed = store.notify({
+        category: "chat",
+        title: "Asha",
+        body: "Stopping for chai",
+        speakText: "Asha: Stopping for chai",
+      });
+      expect(suppressed).toBeNull();
+      expect(speakSpy).toHaveBeenCalledWith("Asha: Stopping for chai", "convoy");
+
+      store.notify({
+        category: "sos",
+        priority: "critical",
+        title: "Emergency SOS from Rohan",
+        body: "Tap to view location",
+        speakText: "Emergency S O S alert from Rohan",
+      });
+      expect(sirenSpy).toHaveBeenCalledTimes(1);
+      expect(speakSpy).toHaveBeenCalledWith("Emergency S O S alert from Rohan", "sos");
+    } finally {
+      sirenSpy.mockRestore();
+      speakSpy.mockRestore();
+    }
+  });
 });

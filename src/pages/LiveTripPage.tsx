@@ -81,12 +81,18 @@ import {
 import { bearingDeg, useGeolocation } from "@/lib/use-geolocation";
 import { cn } from "@/lib/utils";
 import {
+  VOICE_LANG_OPTIONS,
+  cycleVoiceLang,
+  formatIncomingSpeech,
+  getVoiceLang,
   isAutoSpeakMessages,
   isVoiceMuted,
   setAutoSpeakMessages,
+  setVoiceLang,
   speak,
   toggleVoiceMuted,
   unlockVoice,
+  type VoiceLangMode,
 } from "@/lib/voice";
 import { useNotificationStore } from "@/store/notificationStore";
 import { useTripStore } from "@/store/tripStore";
@@ -276,10 +282,13 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
   });
   const [voiceMuted, setVoiceMutedState] = useState<boolean>(() => isVoiceMuted());
   const [autoSpeakMessages, setAutoSpeakState] = useState<boolean>(() => isAutoSpeakMessages());
+  const [voiceLang, setVoiceLangState] = useState<VoiceLangMode>(() => getVoiceLang());
   const voiceMutedRef = useRef(voiceMuted);
   voiceMutedRef.current = voiceMuted;
   const autoSpeakRef = useRef(autoSpeakMessages);
   autoSpeakRef.current = autoSpeakMessages;
+  const voiceLangRef = useRef(voiceLang);
+  voiceLangRef.current = voiceLang;
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [demoToolsOpen, setDemoToolsOpen] = useState(false);
@@ -863,7 +872,7 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
         dedupId: `msg:${msg.id}`,
         actionUrl: "/trip",
         color: sender?.color ?? "v1",
-        speakText: `Emergency S O S from ${senderName}`,
+        speakText: formatIncomingSpeech("sos", senderName, msg.body, voiceLangRef.current),
         skipToast: true,
       });
       const packet = {
@@ -893,7 +902,9 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
         dedupId: `msg:${msg.id}`,
         actionUrl: "/trip",
         color: sender?.color ?? "v1",
-        speakText: shouldSpeak ? `${senderName}: ${msg.body}` : null,
+        speakText: shouldSpeak
+          ? formatIncomingSpeech("quick", senderName, msg.body, voiceLangRef.current)
+          : null,
         skipToast: true,
       });
       setIncomingBanner({
@@ -916,7 +927,9 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
         dedupId: `msg:${msg.id}`,
         actionUrl: "/trip",
         color: sender?.color ?? "v1",
-        speakText: shouldSpeak ? `${senderName} says: ${msg.body}` : null,
+        speakText: shouldSpeak
+          ? formatIncomingSpeech("chat", senderName, msg.body, voiceLangRef.current)
+          : null,
         skipToast: true,
       });
       setIncomingBanner({
@@ -989,6 +1002,22 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
     setAutoSpeakMessages(next);
     setAutoSpeakState(next);
     setToast(next ? "Auto-speak incoming messages ON" : "Auto-speak incoming messages OFF");
+  };
+
+  const handleChangeVoiceLang = (next: VoiceLangMode) => {
+    unlockVoice();
+    setVoiceLang(next);
+    setVoiceLangState(next);
+    const label = VOICE_LANG_OPTIONS.find((o) => o.value === next)?.label ?? next;
+    setToast(`Speech language: ${label}`);
+  };
+
+  const handleCycleVoiceLang = () => {
+    unlockVoice();
+    const next = cycleVoiceLang();
+    setVoiceLangState(next);
+    const label = VOICE_LANG_OPTIONS.find((o) => o.value === next)?.label ?? next;
+    setToast(`Speech language: ${label}`);
   };
 
   const triggerSos = async () => {
@@ -2043,7 +2072,15 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
               autoSpoken={Boolean(incomingBanner.autoSpoken)}
               onSpeakAgain={() => {
                 unlockVoice();
-                speak(`${incomingBanner.sender} says: ${incomingBanner.text}`, "convoy");
+                speak(
+                  formatIncomingSpeech(
+                    "chat",
+                    incomingBanner.sender,
+                    incomingBanner.text,
+                    voiceLangRef.current,
+                  ),
+                  "convoy",
+                );
               }}
               onDismiss={() => setIncomingBanner(null)}
             />
@@ -2171,6 +2208,38 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
                 </span>
                 <span className="text-[11px] font-semibold uppercase text-primary">
                   {voiceMuted ? "Muted" : "On"}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleAutoSpeak}
+                className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-[8px] text-[13px] hover:bg-surface-variant cursor-pointer"
+              >
+                <span className="flex items-center gap-2">
+                  <Icon
+                    name={autoSpeakMessages ? "campaign" : "volume_off"}
+                    className={cn(
+                      "text-[18px]",
+                      autoSpeakMessages ? "text-primary" : "text-on-surface-muted",
+                    )}
+                  />
+                  <span>Auto-speak chat</span>
+                </span>
+                <span className="text-[11px] font-semibold uppercase text-primary">
+                  {autoSpeakMessages ? "On" : "Off"}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={handleCycleVoiceLang}
+                className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-[8px] text-[13px] hover:bg-surface-variant cursor-pointer"
+              >
+                <span className="flex items-center gap-2">
+                  <Icon name="language" className="text-[18px] text-primary" />
+                  <span>Speech lang</span>
+                </span>
+                <span className="text-[11px] font-semibold uppercase text-primary">
+                  {VOICE_LANG_OPTIONS.find((o) => o.value === voiceLang)?.shortLabel ?? "HI+EN"}
                 </span>
               </button>
             </div>
@@ -2435,9 +2504,11 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
             myId={uid}
             autoSpeak={autoSpeakMessages}
             onToggleAutoSpeak={handleToggleAutoSpeak}
+            voiceLang={voiceLang}
+            onChangeVoiceLang={handleChangeVoiceLang}
             onSpeakMessage={(text) => {
               unlockVoice();
-              speak(text, "convoy");
+              speak(text, "convoy", { lang: voiceLang });
             }}
             onSend={async (text) => {
               unlockVoice();

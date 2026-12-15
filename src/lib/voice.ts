@@ -1,4 +1,17 @@
 export type VoicePriority = "sos" | "maneuver" | "convoy";
+export type VoiceLangMode = "auto" | "en-IN" | "hi-IN" | "en-US";
+export type ResolvedVoiceLang = "hi-IN" | "en-IN" | "en-US";
+
+export const VOICE_LANG_OPTIONS: ReadonlyArray<{
+  value: VoiceLangMode;
+  label: string;
+  shortLabel: string;
+}> = [
+  { value: "auto", label: "Auto (Hindi + English)", shortLabel: "HI+EN" },
+  { value: "en-IN", label: "Indian English", shortLabel: "EN-IN" },
+  { value: "hi-IN", label: "Hindi (हिन्दी)", shortLabel: "HI" },
+  { value: "en-US", label: "English (US)", shortLabel: "EN-US" },
+];
 
 const PRIORITY_RANK: Record<VoicePriority, number> = {
   sos: 3,
@@ -8,11 +21,18 @@ const PRIORITY_RANK: Record<VoicePriority, number> = {
 
 const MUTE_KEY = "tripmode.voiceMuted";
 const AUTO_SPEAK_KEY = "tripmode.autoSpeakMessages";
+const LANG_KEY = "tripmode.voiceLang";
+
+const DEVANAGARI_RE = /[\u0900-\u097F]/;
+const HINGLISH_HINT_RE =
+  /\b(bhai|yaar|ruko|chalo|aao|kaha|kahan|kidhar|pahunch|pohoch|nikal|niklo|aage|peeche|piche|daaye|baaye|gaadi|khana|chai|pani|jaldi|theek|thik|haan|nahi|achha|abhi|baad|rasta|batao|bhejo|madad|bachao|dheere|tez|kya|kaise|idhar|udhar|samne|saamne|ruk)\b/i;
 
 let unlocked = false;
 let currentPriority: VoicePriority | null = null;
 let speakTimeout: ReturnType<typeof setTimeout> | null = null;
-const queue: Array<{ text: string; priority: VoicePriority }> = [];
+let voicesHooked = false;
+const queue: Array<{ text: string; priority: VoicePriority; lang?: VoiceLangMode | undefined }> =
+  [];
 
 function canSpeak(): boolean {
   return (
@@ -22,34 +42,125 @@ function canSpeak(): boolean {
   );
 }
 
+function readStorage(key: string): string | null {
+  try {
+    if (typeof localStorage === "undefined" || typeof localStorage.getItem !== "function") {
+      return null;
+    }
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStorage(key: string, val: string): void {
+  try {
+    if (typeof localStorage !== "undefined" && typeof localStorage.setItem === "function") {
+      localStorage.setItem(key, val);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function ensureVoicesLoaded(): SpeechSynthesisVoice[] {
+  if (!canSpeak()) return [];
+  if (!voicesHooked && typeof window.speechSynthesis.addEventListener === "function") {
+    voicesHooked = true;
+    try {
+      window.speechSynthesis.addEventListener("voiceschanged", () => {
+        window.speechSynthesis.getVoices();
+      });
+    } catch {
+      // ignore listener errors
+    }
+  }
+  return window.speechSynthesis.getVoices();
+}
+
+export function getVoiceLang(): VoiceLangMode {
+  const raw = readStorage(LANG_KEY);
+  if (raw === "auto" || raw === "en-IN" || raw === "hi-IN" || raw === "en-US") {
+    return raw;
+  }
+  return "auto";
+}
+
+export function setVoiceLang(lang: VoiceLangMode): void {
+  writeStorage(LANG_KEY, lang);
+}
+
+export function cycleVoiceLang(): VoiceLangMode {
+  const cur = getVoiceLang();
+  const idx = VOICE_LANG_OPTIONS.findIndex((o) => o.value === cur);
+  const next = VOICE_LANG_OPTIONS[(idx + 1) % VOICE_LANG_OPTIONS.length]?.value ?? "auto";
+  setVoiceLang(next);
+  return next;
+}
+
+export function hasHindiVoice(): boolean {
+  const voices = ensureVoicesLoaded();
+  return voices.some((v) => v.lang.toLowerCase().startsWith("hi"));
+}
+
+export function detectUtteranceLang(
+  text: string,
+  mode: VoiceLangMode = getVoiceLang(),
+): ResolvedVoiceLang {
+  if (mode === "hi-IN" || mode === "en-IN" || mode === "en-US") return mode;
+  if (DEVANAGARI_RE.test(text) || HINGLISH_HINT_RE.test(text)) {
+    return "hi-IN";
+  }
+  return "en-IN";
+}
+
+export function formatIncomingSpeech(
+  kind: "sos" | "quick" | "chat",
+  senderName: string,
+  body?: string,
+  mode: VoiceLangMode = getVoiceLang(),
+): string {
+  const cleanSender = senderName.trim() || "Convoy";
+  const cleanBody = (body ?? "").trim();
+  const preferHindi =
+    mode === "hi-IN" ||
+    (mode === "auto" && cleanBody.length > 0 && detectUtteranceLang(cleanBody, "auto") === "hi-IN");
+
+  if (kind === "sos") {
+    if (mode === "hi-IN" && hasHindiVoice()) {
+      return `सावधान! ${cleanSender} की तरफ से इमरजेंसी एस ओ एस अलर्ट आया है। तुरंत कन्वॉय मैप देखें।`;
+    }
+    return `Emergency S O S alert from ${cleanSender}. Check convoy map.`;
+  }
+
+  if (kind === "quick") {
+    if (mode === "hi-IN" && hasHindiVoice() && cleanBody) {
+      return `${cleanSender} का अलर्ट: ${cleanBody}`;
+    }
+    return cleanBody ? `${cleanSender}: ${cleanBody}` : cleanSender;
+  }
+
+  if (!cleanBody) return cleanSender;
+  if (preferHindi) {
+    return `${cleanSender}: ${cleanBody}`;
+  }
+  return `${cleanSender} says, ${cleanBody}`;
+}
+
 export function isAutoSpeakMessages(): boolean {
-  if (typeof localStorage === "undefined") return true;
-  return localStorage.getItem(AUTO_SPEAK_KEY) !== "0";
+  return readStorage(AUTO_SPEAK_KEY) !== "0";
 }
 
 export function setAutoSpeakMessages(enabled: boolean): void {
-  try {
-    if (typeof localStorage !== "undefined") {
-      localStorage.setItem(AUTO_SPEAK_KEY, enabled ? "1" : "0");
-    }
-  } catch {
-    // ignore storage errors
-  }
+  writeStorage(AUTO_SPEAK_KEY, enabled ? "1" : "0");
 }
 
 export function isVoiceMuted(): boolean {
-  if (typeof localStorage === "undefined") return false;
-  return localStorage.getItem(MUTE_KEY) === "1";
+  return readStorage(MUTE_KEY) === "1";
 }
 
 export function setVoiceMuted(muted: boolean): void {
-  try {
-    if (typeof localStorage !== "undefined") {
-      localStorage.setItem(MUTE_KEY, muted ? "1" : "0");
-    }
-  } catch {
-    // ignore storage errors
-  }
+  writeStorage(MUTE_KEY, muted ? "1" : "0");
   if (muted && canSpeak()) {
     queue.length = 0;
     currentPriority = null;
@@ -69,7 +180,9 @@ export function toggleVoiceMuted(): boolean {
  * permit subsequent asynchronous turn-by-turn speechSynthesis calls.
  */
 export function unlockVoice(): void {
-  if (unlocked || !canSpeak()) return;
+  if (!canSpeak()) return;
+  ensureVoicesLoaded();
+  if (unlocked) return;
   unlocked = true;
   try {
     const warm = new SpeechSynthesisUtterance(" ");
@@ -81,14 +194,32 @@ export function unlockVoice(): void {
   }
 }
 
-function pickVoice(): SpeechSynthesisVoice | null {
-  if (!canSpeak()) return null;
-  const voices = window.speechSynthesis.getVoices();
+function pickVoice(targetLang: ResolvedVoiceLang): SpeechSynthesisVoice | null {
+  const voices = ensureVoicesLoaded();
   if (!voices.length) return null;
+
+  const findLang = (prefix: string) =>
+    voices.find((v) => v.lang.toLowerCase().replace("_", "-") === prefix.toLowerCase()) ||
+    voices.find((v) => v.lang.toLowerCase().replace("_", "-").startsWith(prefix.toLowerCase()));
+
+  if (targetLang === "hi-IN") {
+    return (
+      findLang("hi-in") ||
+      findLang("hi") ||
+      findLang("en-in") ||
+      findLang("en-") ||
+      voices[0] ||
+      null
+    );
+  }
+  if (targetLang === "en-US") {
+    return findLang("en-us") || findLang("en-gb") || findLang("en-") || voices[0] || null;
+  }
   return (
-    voices.find((v) => v.lang.toLowerCase() === "en-in") ||
-    voices.find((v) => v.lang.toLowerCase().startsWith("en-in")) ||
-    voices.find((v) => v.lang.toLowerCase().startsWith("en-")) ||
+    findLang("en-in") ||
+    findLang("en-gb") ||
+    findLang("en-") ||
+    findLang("hi-in") ||
     voices[0] ||
     null
   );
@@ -108,11 +239,13 @@ function pumpQueue(): void {
   if (!next) return;
 
   currentPriority = next.priority;
+  const targetLang = detectUtteranceLang(next.text, next.lang ?? getVoiceLang());
   const utter = new SpeechSynthesisUtterance(next.text);
-  const voice = pickVoice();
+  const voice = pickVoice(targetLang);
   if (voice) utter.voice = voice;
-  utter.lang = voice?.lang || "en-IN";
-  utter.rate = 1.0;
+  utter.lang = voice?.lang || targetLang;
+  utter.rate = next.priority === "sos" ? 1.02 : 0.98;
+  utter.volume = 1.0;
 
   let finished = false;
   const done = () => {
@@ -139,7 +272,11 @@ function pumpQueue(): void {
   }
 }
 
-export function speak(text: string, priority: VoicePriority = "maneuver"): void {
+export function speak(
+  text: string,
+  priority: VoicePriority = "maneuver",
+  options?: { lang?: VoiceLangMode | undefined },
+): void {
   const clean = text.trim();
   if (!clean || !canSpeak() || isVoiceMuted()) return;
 
@@ -148,7 +285,7 @@ export function speak(text: string, priority: VoicePriority = "maneuver"): void 
     queue.length = 0;
     currentPriority = null;
     window.speechSynthesis.cancel();
-    queue.push({ text: clean, priority });
+    queue.push({ text: clean, priority, lang: options?.lang });
     pumpQueue();
     return;
   }
@@ -166,7 +303,7 @@ export function speak(text: string, priority: VoicePriority = "maneuver"): void 
   // Avoid duplicate consecutive messages in queue
   if (queue.some((q) => q.text === clean)) return;
   if (queue.length >= 4) queue.pop();
-  queue.push({ text: clean, priority });
+  queue.push({ text: clean, priority, lang: options?.lang });
   pumpQueue();
 }
 

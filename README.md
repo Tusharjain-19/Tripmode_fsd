@@ -1,9 +1,21 @@
 # Trip Mode — Collaborative Multi-Vehicle Convoy Platform
 
-[![Download Android APK](https://img.shields.io/badge/Download_APK-v1.0.4_(3.6_MB)-1A73E8?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Tusharjain-19/Tripmode_fsd/raw/main/mobile/release/tripmode-release.apk)
+[![Download Android APK](https://img.shields.io/badge/Download_APK-v1.0.5_(3.6_MB)-1A73E8?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Tusharjain-19/Tripmode_fsd/raw/main/mobile/release/tripmode-release.apk)
 [![Open Live Web App](https://img.shields.io/badge/Open_Web_App-tripmode--fsd-0D9488?style=for-the-badge&logo=googlechrome&logoColor=white)](https://tripmode-fsd.onrender.com)
 
 > **Semester IV Full Stack (MERN) Project** — Real-time, zero-signup, privacy-first convoy navigation built with **MongoDB, Express 5, React 19, Node.js, and Socket.IO**.
+
+---
+
+## App Screenshots
+
+| Home (Dark Mode) | Create Convoy & Route Preview |
+| :---: | :---: |
+| ![Trip Mode Home](./docs/screenshots/home.png) | ![Create Convoy](./docs/screenshots/create-trip.png) |
+
+| Convoy Lobby & Ready Sync | Live Mobile Navigation & Traffic |
+| :---: | :---: |
+| ![Convoy Lobby](./docs/screenshots/convoy-lobby.png) | <img src="./docs/screenshots/live-convoy-mobile.png" alt="Live Convoy Navigation Mobile" width="320" /> |
 
 ---
 
@@ -138,7 +150,7 @@ npm run dev
 ```
 
 ### Android App Download
-- **Direct APK Install (v1.0.4 · 3.6 MB):** [Download `tripmode-release.apk`](https://github.com/Tusharjain-19/Tripmode_fsd/raw/main/mobile/release/tripmode-release.apk) (or local path [`mobile/release/tripmode-release.apk`](./mobile/release/tripmode-release.apk))
+- **Direct APK Install (v1.0.5 · 3.6 MB):** [Download `tripmode-release.apk`](https://github.com/Tusharjain-19/Tripmode_fsd/raw/main/mobile/release/tripmode-release.apk) (or local path [`mobile/release/tripmode-release.apk`](./mobile/release/tripmode-release.apk))
 - **Play Store Bundle:** [`mobile/release/tripmode-release.aab`](./mobile/release/tripmode-release.aab)
 
 ### Useful Scripts
@@ -146,3 +158,12 @@ npm run dev
 - **Typecheck & Lint:** `npm run typecheck` and `npm run lint`
 - **Production Build:** `npm run build`
 - **Tests:** `npm test`
+
+---
+
+## 7. About the Developers
+
+| Developer | Role & Contributions | Links |
+| :--- | :--- | :--- |
+| **Tushar Jain** | Full Stack Architecture, Express/Socket.IO & MongoDB Engine, Security, Android Capacitor App & CI/CD | [tusharjain.in](https://tusharjain.in) · [GitHub (@Tusharjain-19)](https://github.com/Tusharjain-19) · `jaint0910@gmail.com` |
+| **Ayush Kumar** | Frontend UI/UX, Convoy Screens, Interactive Map Flows & Testing | Co-Developer |

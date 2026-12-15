@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { parseSosCoords } from "@/lib/sos";
 import type { Member, TripMessage } from "@/lib/trip-sync";
 import { cn } from "@/lib/utils";
+import { VOICE_LANG_OPTIONS, type VoiceLangMode } from "@/lib/voice";
 import { Button, Icon, VEHICLE_HEX } from "./UI";
 
 const QUICK_REPLIES = ["On my way", "Copy that", "Stopping in 5 min", "Where are you?"];
@@ -12,6 +13,8 @@ export function ChatPanel({
   myId,
   autoSpeak = true,
   onToggleAutoSpeak,
+  voiceLang = "auto",
+  onChangeVoiceLang,
   onSpeakMessage,
   onSend,
   onNavigateCoords,
@@ -21,6 +24,8 @@ export function ChatPanel({
   myId: string;
   autoSpeak?: boolean;
   onToggleAutoSpeak?: () => void;
+  voiceLang?: VoiceLangMode;
+  onChangeVoiceLang?: (lang: VoiceLangMode) => void;
   onSpeakMessage?: (text: string) => void;
   onSend: (text: string) => Promise<void>;
   onNavigateCoords?: (coords: { lat: number; lng: number }, senderName: string) => void;
@@ -52,26 +57,51 @@ export function ChatPanel({
 
   return (
     <div className="flex flex-col h-full min-h-[260px]">
-      {onToggleAutoSpeak && (
-        <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-outline/70">
+      {(onToggleAutoSpeak || onChangeVoiceLang) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 mb-2 border-b border-outline/70">
           <span className="text-[12px] text-on-surface-muted flex items-center gap-1.5">
             <Icon name="campaign" className="text-[16px] text-primary" />
-            <span>Broadcasts show &amp; speak on all phones</span>
+            <span>Broadcasts show &amp; speak</span>
           </span>
-          <button
-            type="button"
-            onClick={onToggleAutoSpeak}
-            aria-pressed={autoSpeak}
-            className={cn(
-              "inline-flex items-center gap-1 h-7 px-2.5 rounded-full text-[11px] font-medium transition-colors cursor-pointer shrink-0",
-              autoSpeak
-                ? "bg-primary-container text-primary"
-                : "bg-surface-variant text-on-surface-muted",
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onChangeVoiceLang && (
+              <label className="inline-flex items-center gap-1 h-7 px-2 rounded-full bg-surface-variant text-on-surface text-[11px] font-medium border border-outline/60">
+                <Icon name="language" className="text-[13px] text-primary" />
+                <select
+                  aria-label="Speech language"
+                  value={voiceLang}
+                  onChange={(e) => onChangeVoiceLang(e.target.value as VoiceLangMode)}
+                  className="bg-transparent text-[11px] font-medium text-on-surface outline-none cursor-pointer pr-0.5"
+                >
+                  {VOICE_LANG_OPTIONS.map((opt) => (
+                    <option
+                      key={opt.value}
+                      value={opt.value}
+                      className="bg-surface text-on-surface"
+                    >
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
             )}
-          >
-            <Icon name={autoSpeak ? "volume_up" : "volume_off"} className="text-[14px]" />
-            <span>{autoSpeak ? "Auto-speak ON" : "Auto-speak OFF"}</span>
-          </button>
+            {onToggleAutoSpeak && (
+              <button
+                type="button"
+                onClick={onToggleAutoSpeak}
+                aria-pressed={autoSpeak}
+                className={cn(
+                  "inline-flex items-center gap-1 h-7 px-2.5 rounded-full text-[11px] font-medium transition-colors cursor-pointer shrink-0",
+                  autoSpeak
+                    ? "bg-primary-container text-primary"
+                    : "bg-surface-variant text-on-surface-muted",
+                )}
+              >
+                <Icon name={autoSpeak ? "volume_up" : "volume_off"} className="text-[14px]" />
+                <span>{autoSpeak ? "Auto-speak ON" : "Auto-speak OFF"}</span>
+              </button>
+            )}
+          </div>
         </div>
       )}
       <div className="flex-1 overflow-y-auto space-y-2 pr-1">
