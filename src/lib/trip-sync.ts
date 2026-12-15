@@ -260,7 +260,13 @@ export async function loadTrip(id: string) {
 
 export async function updateTripRemote(
   id: string,
-  p: { invite_code?: string; invite_revoked?: boolean; status?: string },
+  p: {
+    invite_code?: string;
+    invite_revoked?: boolean;
+    status?: string;
+    route_index?: number;
+    routes?: RawRoute[];
+  },
 ) {
   await apiFetch(`/api/trips/${encodeURIComponent(id)}`, {
     method: "PATCH",
@@ -338,13 +344,24 @@ export function useTripStatus(
       tripStore.updateTrip({ hostId: p.hostId });
       hostCbRef.current?.(p.hostId, p.hostName);
     };
+    const onRouteChanged = (p: { tripId: string; route_index?: number; routes?: RawRoute[] }) => {
+      if (p.tripId !== tripId) return;
+      if (Array.isArray(p.routes) && p.routes.length > 0) {
+        setRoutes(p.routes, tripId);
+      }
+      if (typeof p.route_index === "number") {
+        tripStore.updateTrip({ routeIndex: p.route_index });
+      }
+    };
     sock.on("trip:status", onStatus);
     sock.on("trip:host_changed", onHostChanged);
+    sock.on("trip:route", onRouteChanged);
 
     return () => {
       alive = false;
       sock.off("trip:status", onStatus);
       sock.off("trip:host_changed", onHostChanged);
+      sock.off("trip:route", onRouteChanged);
       unsubRoom();
     };
   }, [tripId]);

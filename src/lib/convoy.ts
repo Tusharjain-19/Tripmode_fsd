@@ -247,3 +247,54 @@ export function calculateDisciplineScore(
     grade,
   };
 }
+
+export type ConvoyMergePlan = {
+  mergeIndex: number;
+  mergeCoord: [number, number];
+  tailCoords: [number, number][];
+  distToCorridorM: number;
+  nearDestination: boolean;
+};
+
+/**
+ * Find the nearest forward merge point on the shared convoy road so any joining or
+ * off-route mobile device merges onto the exact same road as the convoy.
+ */
+export function findConvoyMergePlan(
+  corridor: [number, number][],
+  origin: [number, number],
+  leadOffsetM = 350,
+): ConvoyMergePlan | null {
+  if (corridor.length < 2) return null;
+  const refLatRad = (origin[1] * Math.PI) / 180;
+  const mPerDegLng = 111320 * Math.cos(refLatRad);
+  const mPerDegLat = 110540;
+  const distM = (a: [number, number], b: [number, number]) =>
+    Math.hypot((a[0] - b[0]) * mPerDegLng, (a[1] - b[1]) * mPerDegLat);
+
+  let closestIdx = 0;
+  let minD = Infinity;
+  for (let i = 0; i < corridor.length; i++) {
+    const d = distM(origin, corridor[i]!);
+    if (d < minD) {
+      minD = d;
+      closestIdx = i;
+    }
+  }
+
+  // Advance forward along corridor by ~leadOffsetM so drivers merge with traffic flow
+  let mergeIdx = closestIdx;
+  let accM = 0;
+  while (mergeIdx < corridor.length - 1 && accM < leadOffsetM) {
+    accM += distM(corridor[mergeIdx]!, corridor[mergeIdx + 1]!);
+    mergeIdx++;
+  }
+
+  return {
+    mergeIndex: mergeIdx,
+    mergeCoord: corridor[mergeIdx]!,
+    tailCoords: corridor.slice(mergeIdx),
+    distToCorridorM: Math.round(minD),
+    nearDestination: mergeIdx >= corridor.length - 2,
+  };
+}

@@ -112,6 +112,7 @@ const patchTripSchema = z
     invite_code: z.string().trim().min(4).max(32).optional(),
     invite_revoked: z.boolean().optional(),
     status: z.enum(["lobby", "live", "ended"]).optional(),
+    route_index: z.number().int().min(0).max(4).optional(),
     routes: z.array(z.any()).max(5).optional(),
   })
   .strict();
@@ -370,6 +371,13 @@ export function createTripsRouter(io, pushService = null) {
     }
 
     const updated = await store.updateTrip(req.trip.id, patch);
+    if (patch.route_index !== undefined || patch.routes !== undefined) {
+      io.to(`trip:${req.trip.id}`).emit("trip:route", {
+        tripId: req.trip.id,
+        route_index: updated.route_index,
+        routes: updated.routes,
+      });
+    }
     if (patch.status) {
       io.to(`trip:${req.trip.id}`).emit("trip:status", {
         tripId: req.trip.id,

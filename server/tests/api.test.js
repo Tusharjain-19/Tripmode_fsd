@@ -27,7 +27,9 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await new Promise((resolve) => httpServer.close(resolve));
+  if (httpServer) {
+    await new Promise((resolve) => httpServer.close(resolve));
+  }
 });
 
 describe("Trip Mode Backend API & Security", () => {
@@ -495,103 +497,112 @@ describe("Trip Mode Backend API & Security", () => {
 
     const sockA = ioc(baseUrl, { auth: { token: mA.body.token }, transports: ["websocket"] });
     const sockB = ioc(baseUrl, { auth: { token: mB.body.token }, transports: ["websocket"] });
-    await Promise.all([
-      new Promise((res) => sockA.on("connect", res)),
-      new Promise((res) => sockB.on("connect", res)),
-    ]);
+    const waitUntil = async (fn, ms = 3000) => {
+      const deadline = Date.now() + ms;
+      while (!fn() && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
+    };
 
-    const aMsgs = [];
-    const bMsgs = [];
-    const aPositions = [];
-    let aWaiting = false;
-    let aApproved = false;
-    let aKicked = false;
+    try {
+      await Promise.all([
+        new Promise((res) => sockA.on("connect", res)),
+        new Promise((res) => sockB.on("connect", res)),
+      ]);
 
-    sockA.on("trip:waiting", () => {
-      aWaiting = true;
-    });
-    sockA.on("member:approved", () => {
-      aApproved = true;
-    });
-    sockA.on("member:kicked", () => {
-      aKicked = true;
-    });
-    sockA.on("message:new", (m) => aMsgs.push(m));
-    sockA.on("position:updated", (p) => aPositions.push(p));
-    sockB.on("message:new", (m) => bMsgs.push(m));
+      const aMsgs = [];
+      const bMsgs = [];
+      const aPositions = [];
+      let aWaiting = false;
+      let aApproved = false;
+      let aKicked = false;
 
-    sockA.emit("trip:join", tripA.id);
-    sockB.emit("trip:join", tripB.id);
-    await new Promise((r) => setTimeout(r, 80));
-    expect(aWaiting).toBe(true);
+      sockA.on("trip:waiting", () => {
+        aWaiting = true;
+      });
+      sockA.on("member:approved", () => {
+        aApproved = true;
+      });
+      sockA.on("member:kicked", () => {
+        aKicked = true;
+      });
+      sockA.on("message:new", (m) => aMsgs.push(m));
+      sockA.on("position:updated", (p) => aPositions.push(p));
+      sockB.on("message:new", (m) => bMsgs.push(m));
 
-    // Host A sends message & position while Member A is still pending -> A must NOT receive either
-    await request(app)
-      .post(`/api/trips/${tripA.id}/messages`)
-      .set("Authorization", `Bearer ${hA.body.token}`)
-      .send({ kind: "chat", body: "Secret convoy message" });
-    await request(app)
-      .put(`/api/trips/${tripA.id}/positions`)
-      .set("Authorization", `Bearer ${hA.body.token}`)
-      .send({ lng: 75.78, lat: 26.91, accuracyM: 10 });
-    await new Promise((r) => setTimeout(r, 80));
+      sockA.emit("trip:join", tripA.id);
+      sockB.emit("trip:join", tripB.id);
+      await waitUntil(() => aWaiting);
+      expect(aWaiting).toBe(true);
 
-    expect(aMsgs).toHaveLength(0);
-    expect(aPositions).toHaveLength(0);
-    expect(bMsgs).toHaveLength(0);
+      // Host A sends message & position while Member A is still pending -> A must NOT receive either
+      await request(app)
+        .post(`/api/trips/${tripA.id}/messages`)
+        .set("Authorization", `Bearer ${hA.body.token}`)
+        .send({ kind: "chat", body: "Secret convoy message" });
+      await request(app)
+        .put(`/api/trips/${tripA.id}/positions`)
+        .set("Authorization", `Bearer ${hA.body.token}`)
+        .send({ lng: 75.78, lat: 26.91, accuracyM: 10 });
+      await new Promise((r) => setTimeout(r, 120));
 
-    // Host A approves Member A -> socket joins room, receives broadcasts, while Convoy B stays isolated
-    await request(app)
-      .patch(`/api/trips/${tripA.id}/members/${mA.body.user.id}`)
-      .set("Authorization", `Bearer ${hA.body.token}`)
-      .send({ approved: true });
-    await new Promise((r) => setTimeout(r, 50));
-    expect(aApproved).toBe(true);
+      expect(aMsgs).toHaveLength(0);
+      expect(aPositions).toHaveLength(0);
+      expect(bMsgs).toHaveLength(0);
 
-    sockA.emit("trip:join", tripA.id);
-    await new Promise((r) => setTimeout(r, 50));
+      // Host A approves Member A -> socket joins room, receives broadcasts, while Convoy B stays isolated
+      await request(app)
+        .patch(`/api/trips/${tripA.id}/members/${mA.body.user.id}`)
+        .set("Authorization", `Bearer ${hA.body.token}`)
+        .send({ approved: true });
+      await waitUntil(() => aApproved);
+      expect(aApproved).toBe(true);
 
-    // alerts_by: "host" blocks non-host quick alerts (403)
-    const forbiddenAlert = await request(app)
-      .post(`/api/trips/${tripA.id}/messages`)
-      .set("Authorization", `Bearer ${mA.body.token}`)
-      .send({ kind: "quick", body: "Police ahead" });
-    expect(forbiddenAlert.status).toBe(403);
+      sockA.emit("trip:join", tripA.id);
+      await new Promise((r) => setTimeout(r, 250));
 
-    await request(app)
-      .post(`/api/trips/${tripA.id}/messages`)
-      .set("Authorization", `Bearer ${hA.body.token}`)
-      .send({ kind: "chat", body: "Approved msg" });
-    await new Promise((r) => setTimeout(r, 80));
+      // alerts_by: "host" blocks non-host quick alerts (403)
+      const forbiddenAlert = await request(app)
+        .post(`/api/trips/${tripA.id}/messages`)
+        .set("Authorization", `Bearer ${mA.body.token}`)
+        .send({ kind: "quick", body: "Police ahead" });
+      expect(forbiddenAlert.status).toBe(403);
 
-    expect(aMsgs.some((m) => m.body === "Approved msg")).toBe(true);
-    expect(bMsgs).toHaveLength(0); // Zero cross-convoy leakage to Convoy B
+      await request(app)
+        .post(`/api/trips/${tripA.id}/messages`)
+        .set("Authorization", `Bearer ${hA.body.token}`)
+        .send({ kind: "chat", body: "Approved msg" });
+      await waitUntil(() => aMsgs.some((m) => m.body === "Approved msg"));
 
-    // Kick Member A -> socket is evicted immediately and receives no further messages
-    await request(app)
-      .delete(`/api/trips/${tripA.id}/members/${mA.body.user.id}`)
-      .set("Authorization", `Bearer ${hA.body.token}`);
-    await new Promise((r) => setTimeout(r, 60));
-    expect(aKicked).toBe(true);
+      expect(aMsgs.some((m) => m.body === "Approved msg")).toBe(true);
+      expect(bMsgs).toHaveLength(0); // Zero cross-convoy leakage to Convoy B
 
-    await request(app)
-      .post(`/api/trips/${tripA.id}/messages`)
-      .set("Authorization", `Bearer ${hA.body.token}`)
-      .send({ kind: "chat", body: "After kick msg" });
-    await new Promise((r) => setTimeout(r, 80));
-    expect(aMsgs.some((m) => m.body === "After kick msg")).toBe(false);
+      // Kick Member A -> socket is evicted immediately and receives no further messages
+      await request(app)
+        .delete(`/api/trips/${tripA.id}/members/${mA.body.user.id}`)
+        .set("Authorization", `Bearer ${hA.body.token}`);
+      await waitUntil(() => aKicked);
+      expect(aKicked).toBe(true);
 
-    // Ended trip rejects new messages and stops (410)
-    await request(app)
-      .post(`/api/trips/${tripA.id}/end`)
-      .set("Authorization", `Bearer ${hA.body.token}`);
-    const afterEndMsg = await request(app)
-      .post(`/api/trips/${tripA.id}/messages`)
-      .set("Authorization", `Bearer ${hA.body.token}`)
-      .send({ kind: "chat", body: "Too late" });
-    expect(afterEndMsg.status).toBe(410);
+      await request(app)
+        .post(`/api/trips/${tripA.id}/messages`)
+        .set("Authorization", `Bearer ${hA.body.token}`)
+        .send({ kind: "chat", body: "After kick msg" });
+      await new Promise((r) => setTimeout(r, 120));
+      expect(aMsgs.some((m) => m.body === "After kick msg")).toBe(false);
 
-    sockA.disconnect();
-    sockB.disconnect();
+      // Ended trip rejects new messages and stops (410)
+      await request(app)
+        .post(`/api/trips/${tripA.id}/end`)
+        .set("Authorization", `Bearer ${hA.body.token}`);
+      const afterEndMsg = await request(app)
+        .post(`/api/trips/${tripA.id}/messages`)
+        .set("Authorization", `Bearer ${hA.body.token}`)
+        .send({ kind: "chat", body: "Too late" });
+      expect(afterEndMsg.status).toBe(410);
+    } finally {
+      sockA.disconnect();
+      sockB.disconnect();
+    }
   });
 });

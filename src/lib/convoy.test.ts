@@ -4,6 +4,7 @@ import {
   calculateDisciplineScore,
   calculateRegroupSpeed,
   classify,
+  findConvoyMergePlan,
   gapsToLeader,
   leaderId,
   pointAt,
@@ -118,5 +119,25 @@ describe("convoy discipline score", () => {
     const result = calculateDisciplineScore(100, 80, 2);
     expect(result.score).toBeLessThan(75);
     expect(result.strayCount).toBe(2);
+  });
+});
+
+describe("convoy road merge planner", () => {
+  it("picks a forward merge point along the shared convoy corridor", () => {
+    const corridor: [number, number][] = [
+      [75.78, 26.91],
+      [75.79, 26.91],
+      [75.8, 26.91],
+      [75.81, 26.91],
+      [75.82, 26.91],
+    ];
+    // Phone starting ~1.1km south of the 2nd point on the corridor
+    const plan = findConvoyMergePlan(corridor, [75.79, 26.9], 350);
+    expect(plan).not.toBeNull();
+    expect(plan!.distToCorridorM).toBeGreaterThan(800);
+    expect(plan!.mergeIndex).toBeGreaterThanOrEqual(2);
+    expect(plan!.tailCoords[0]).toEqual(plan!.mergeCoord);
+    expect(plan!.tailCoords[plan!.tailCoords.length - 1]).toEqual(corridor[4]);
+    expect(plan!.nearDestination).toBe(false);
   });
 });

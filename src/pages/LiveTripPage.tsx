@@ -33,6 +33,7 @@ import {
 } from "@/components/UI";
 import { apiFetch, getPublicWebBase } from "@/lib/api";
 import { DEFAULT_AVATAR, type AvatarId } from "@/lib/avatars";
+import { findConvoyMergePlan } from "@/lib/convoy";
 import { projectAlongKm, stepTurfDemo, useWakeLock } from "@/lib/demo-nav";
 import { matchOfflinePlaces, searchPlaces, useRoutes, type LngLat, type Place } from "@/lib/geo";
 import { lazyRetry } from "@/lib/lazy-retry";
@@ -45,7 +46,12 @@ import {
   syncNativeStatusBar,
 } from "@/lib/native";
 import { fetchGuidance, formatDistance, haversineM } from "@/lib/nav";
-import { NavigationEngine, type NavInputLeg, type NavState } from "@/lib/navigation";
+import {
+  NavigationEngine,
+  type NavInputLeg,
+  type NavRouteInput,
+  type NavState,
+} from "@/lib/navigation";
 import { CATEGORIES, searchNearby, type NearbyPlace, type PlaceCategory } from "@/lib/places";
 import { formatSosPacket, parseSosCoords } from "@/lib/sos";
 import { soundFx } from "@/lib/sound";
@@ -68,6 +74,7 @@ import {
   sendMessage,
   setMemberApproval,
   suggestStopsRemote,
+  updateTripRemote,
   useMembers,
   useMembersState,
   useMessages,
@@ -300,6 +307,7 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
   const [scanOpen, setScanOpen] = useState(false);
   const [endConfirmOpen, setEndConfirmOpen] = useState(false);
   const [isRerouting, setIsRerouting] = useState(false);
+  const [mergingToConvoy, setMergingToConvoy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [incomingBanner, setIncomingBanner] = useState<{
     sender: string;
@@ -351,6 +359,7 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
   const [navState, setNavState] = useState<NavState | null>(null);
 
   const navEngineRef = useRef<NavigationEngine | null>(null);
+  const baseGuidanceRef = useRef<{ coords: LngLat[]; input: NavRouteInput } | null>(null);
   const lastRerouteAtRef = useRef(0);
   const initialGpsRouteRef = useRef(false);
   const startTimeRef = useRef(Date.now());
@@ -414,25 +423,48 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
         const winner = await Promise.any([backendPromise, directPromise]);
         if (cancelled) return;
         if (winner.kind === "backend") {
-          setAltRoutes(winner.list);
-          setSelectedAltIdx(0);
-          setActiveCoords(winner.firstCoords);
-          setActiveSpans(winner.list[0]!.traffic);
-          navEngineRef.current = new NavigationEngine({
-            ...winner.list[0]!,
-            geometry: winner.firstCoords,
+          // Align to the exact road corridor selected by the convoy host
+          const midTarget = baseRoute.coords[Math.floor(baseRoute.coords.length / 2)];
+          let matchedIdx = 0;
+          if (midTarget && winner.list.length > 1) {
+            let bestDist = Infinity;
+            winner.list.forEach((item, idx) => {
+              const c = extractCoords(item.geometry);
+              const cMid = c[Math.floor(c.length / 2)];
+              if (cMid) {
+                const d = haversineM(midTarget, cMid);
+                if (d < bestDist) {
+                  bestDist = d;
+                  matchedIdx = idx;
+                }
+              }
+            });
+          }
+          const picked = winner.list[matchedIdx] ?? winner.list[0]!;
+          const pickedCoords = extractCoords(picked.geometry);
+          const engineInput: NavRouteInput = {
+            ...picked,
+            geometry: pickedCoords,
             destinationName: trip.destination,
-          });
+          };
+          baseGuidanceRef.current = { coords: pickedCoords, input: engineInput };
+          setAltRoutes(winner.list);
+          setSelectedAltIdx(matchedIdx);
+          setActiveCoords(pickedCoords);
+          setActiveSpans(picked.traffic);
+          navEngineRef.current = new NavigationEngine(engineInput);
         } else {
-          setActiveCoords(winner.g.geometry);
-          setActiveSpans(undefined);
-          navEngineRef.current = new NavigationEngine({
+          const engineInput: NavRouteInput = {
             geometry: winner.g.geometry,
             distanceM: winner.g.distanceM,
             durationS: winner.g.durationS,
             legs: winner.g.legs,
             destinationName: trip.destination,
-          });
+          };
+          baseGuidanceRef.current = { coords: winner.g.geometry, input: engineInput };
+          setActiveCoords(winner.g.geometry);
+          setActiveSpans(undefined);
+          navEngineRef.current = new NavigationEngine(engineInput);
           // Still hydrate traffic/alternatives from backend if it finishes shortly after
           void backendPromise
             .then((b) => {
@@ -509,7 +541,7 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
     };
   }, [mode, demoState, demoSpeedKmh, gps.fix, gps.rawFix, gps.compassHeading]);
 
-  // Reroute from live position (computes fresh path + Similar ETA alternatives via /api/geo/route -> reroute -> OSRM)
+  // Merge off-corridor / joining devices smoothly onto the shared convoy road
   const triggerReroute = useCallback(
     async (origin: LngLat, force = false, silent = false) => {
       const dest = baseRoute.coords[baseRoute.coords.length - 1];
@@ -519,50 +551,95 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
       lastRerouteAtRef.current = now;
       setIsRerouting(true);
       try {
+        const mergePlan = findConvoyMergePlan(baseRoute.coords, origin, 350);
+        const shouldMergeOntoConvoy =
+          Boolean(mergePlan) && !mergePlan!.nearDestination && mergePlan!.distToCorridorM > 120;
+        const routeTarget = shouldMergeOntoConvoy ? mergePlan!.mergeCoord : dest;
+
+        const buildMergedPayload = (
+          approachCoords: LngLat[],
+          approachDistM: number,
+          approachDurS: number,
+          approachLegs?: NavInputLeg[],
+        ): { coords: LngLat[]; input: NavRouteInput } => {
+          if (!shouldMergeOntoConvoy || !mergePlan) {
+            return {
+              coords: approachCoords,
+              input: {
+                geometry: approachCoords,
+                distanceM: approachDistM,
+                durationS: approachDurS,
+                legs: approachLegs,
+                destinationName: trip.destination,
+              },
+            };
+          }
+          const tail = mergePlan.tailCoords;
+          let tailDistM = 0;
+          for (let i = 1; i < tail.length; i++) {
+            tailDistM += haversineM(tail[i - 1]!, tail[i]!);
+          }
+          const tailDurS = Math.round(tailDistM / 13.5);
+          const mergedCoords = [...approachCoords, ...tail.slice(1)];
+          const tailLeg: NavInputLeg = {
+            distanceM: tailDistM,
+            durationS: tailDurS,
+            summary: trip.name,
+            steps: [
+              {
+                instruction: `Continue on convoy road to ${trip.destination}`,
+                distanceM: tailDistM,
+                durationS: tailDurS,
+                location: mergePlan.mergeCoord,
+                type: "continue",
+              },
+            ],
+          };
+          return {
+            coords: mergedCoords,
+            input: {
+              geometry: mergedCoords,
+              distanceM: approachDistM + tailDistM,
+              durationS: approachDurS + tailDurS,
+              legs: [...(approachLegs ?? []), tailLeg],
+              destinationName: trip.destination,
+            },
+          };
+        };
+
         try {
           const qs = new URLSearchParams({
             from: `${origin[0]},${origin[1]}`,
-            to: `${dest[0]},${dest[1]}`,
+            to: `${routeTarget[0]},${routeTarget[1]}`,
           });
           const altList = await apiFetch<GeoRoutePayload[]>(`/api/geo/route?${qs}`).catch(() => []);
           const firstAlt = altList?.[0];
           const firstAltCoords = extractCoords(firstAlt?.geometry);
           if (firstAlt && firstAltCoords.length > 1) {
-            setAltRoutes(altList);
-            setSelectedAltIdx(0);
-            setActiveCoords(firstAltCoords);
-            setActiveSpans(firstAlt.traffic);
-            navEngineRef.current = new NavigationEngine({
-              ...firstAlt,
-              geometry: firstAltCoords,
-              destinationName: trip.destination,
-            });
+            const merged = buildMergedPayload(
+              firstAltCoords,
+              firstAlt.distanceKm * 1000,
+              firstAlt.durationMin * 60,
+              firstAlt.legs,
+            );
+            setActiveCoords(merged.coords);
+            setActiveSpans(shouldMergeOntoConvoy ? undefined : firstAlt.traffic);
+            setMergingToConvoy(shouldMergeOntoConvoy);
+            if (!shouldMergeOntoConvoy) setAltRoutes(altList);
+            navEngineRef.current = new NavigationEngine(merged.input);
             if (mode === "demo") {
               setDemoState((prev) => ({ ...prev, alongKm: 0 }));
             }
             if (!silent) {
-              speak("Route updated", "maneuver");
-              setToast("Updated route from your current location");
-            }
-            return;
-          }
-
-          const nextRoute = await apiFetch<GeoRoutePayload>(`/api/geo/reroute?${qs}`);
-          const rerouteCoords = extractCoords(nextRoute?.geometry);
-          if (nextRoute && rerouteCoords.length > 1) {
-            setActiveCoords(rerouteCoords);
-            setActiveSpans(nextRoute.traffic);
-            navEngineRef.current = new NavigationEngine({
-              ...nextRoute,
-              geometry: rerouteCoords,
-              destinationName: trip.destination,
-            });
-            if (mode === "demo") {
-              setDemoState((prev) => ({ ...prev, alongKm: 0 }));
-            }
-            if (!silent) {
-              speak("Route updated", "maneuver");
-              setToast("Updated route from your current location");
+              speak(
+                shouldMergeOntoConvoy ? "Merging onto shared convoy road" : "Route updated",
+                "maneuver",
+              );
+              setToast(
+                shouldMergeOntoConvoy
+                  ? "Merging onto the shared convoy road"
+                  : "Updated route from your current location",
+              );
             }
             return;
           }
@@ -571,32 +648,47 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
         }
 
         try {
-          const g = await fetchGuidance(origin, dest);
+          const g = await fetchGuidance(origin, routeTarget);
           if (g.geometry.length > 1) {
-            setActiveCoords(g.geometry);
+            const merged = buildMergedPayload(g.geometry, g.distanceM, g.durationS, g.legs);
+            setActiveCoords(merged.coords);
             setActiveSpans(undefined);
-            navEngineRef.current = new NavigationEngine({
-              geometry: g.geometry,
-              distanceM: g.distanceM,
-              durationS: g.durationS,
-              legs: g.legs,
-              destinationName: trip.destination,
-            });
+            setMergingToConvoy(shouldMergeOntoConvoy);
+            navEngineRef.current = new NavigationEngine(merged.input);
             if (mode === "demo") {
               setDemoState((prev) => ({ ...prev, alongKm: 0 }));
             }
-            speak("Route updated", "maneuver");
-            setToast("Rerouted cleanly from your current location");
+            if (!silent) {
+              speak(
+                shouldMergeOntoConvoy ? "Merging onto shared convoy road" : "Route updated",
+                "maneuver",
+              );
+              setToast(
+                shouldMergeOntoConvoy
+                  ? "Merging onto the shared convoy road"
+                  : "Rerouted cleanly from your current location",
+              );
+            }
             return;
           }
         } catch {
-          setToast("Could not reroute right now, keeping agreed route");
+          if (shouldMergeOntoConvoy && mergePlan) {
+            const offlineMerged = [origin, ...mergePlan.tailCoords];
+            setActiveCoords(offlineMerged);
+            setMergingToConvoy(true);
+            navEngineRef.current = new NavigationEngine({
+              geometry: offlineMerged,
+              destinationName: trip.destination,
+            });
+          } else {
+            setToast("Could not reroute right now, keeping agreed route");
+          }
         }
       } finally {
         setIsRerouting(false);
       }
     },
-    [baseRoute.coords, mode, trip.destination],
+    [baseRoute.coords, mode, trip.destination, trip.name],
   );
 
   // Feed active GPS/demo fix into NavigationEngine
@@ -614,7 +706,23 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
       speak(next.voicePrompt.text, next.voicePrompt.priority);
     }
 
-    // When live GPS lock starts away from route corridor (> 120 m), auto-route from current location
+    // Once a merging vehicle joins within 80m of the shared convoy corridor, lock onto base guidance
+    if (mergingToConvoy) {
+      const mergeCheck = findConvoyMergePlan(baseRoute.coords, [activeFix.lng, activeFix.lat], 0);
+      if (mergeCheck && mergeCheck.distToCorridorM <= 80) {
+        setMergingToConvoy(false);
+        const restored = baseGuidanceRef.current;
+        if (restored) {
+          setActiveCoords(restored.coords);
+          navEngineRef.current = new NavigationEngine(restored.input);
+        } else {
+          setActiveCoords(baseRoute.coords);
+        }
+        setToast("Joined shared convoy road");
+      }
+    }
+
+    // When live GPS lock starts away from route corridor (> 120 m), merge onto shared convoy road
     if (
       mode === "gps" &&
       !initialGpsRouteRef.current &&
@@ -629,7 +737,7 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
     if (next.offRoute && !isRerouting) {
       void triggerReroute([activeFix.lng, activeFix.lat], false);
     }
-  }, [activeFix, isRerouting, mode, triggerReroute]);
+  }, [activeFix, baseRoute.coords, isRerouting, mergingToConvoy, mode, triggerReroute]);
 
   usePublishPosition(trip.id, uid, activeFix, 2000);
 
@@ -1063,7 +1171,26 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
     if (mode === "demo") {
       setDemoState((prev) => ({ ...prev, alongKm: 0 }));
     }
-    setToast(`Switched route (${picked.durationMin} min)`);
+    setMergingToConvoy(false);
+    if (isHost && trip.id) {
+      void updateTripRemote(trip.id, {
+        route_index: 0,
+        routes: [
+          {
+            name: "Shared convoy route",
+            via: picked.hasTolls ? "Via toll road" : "Main road",
+            distanceM: Math.round(picked.distanceKm * 1000),
+            durationS: Math.round(picked.durationMin * 60),
+            coords: pickedCoords,
+          },
+        ],
+      }).catch(() => undefined);
+    }
+    setToast(
+      isHost
+        ? `Synced shared route across convoy (${picked.durationMin} min)`
+        : `Switched route (${picked.durationMin} min)`,
+    );
   };
 
   const cycleTrafficMode = () => {
@@ -1152,6 +1279,7 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
       const finalDest = isViaStop && mainDest ? mainDest : target;
       const viaWaypoints = isViaStop ? [target] : [];
 
+      setMergingToConvoy(false);
       setDiversionTarget({ label, isSos, viaStop: isViaStop, coord: target });
       setActiveSos(null);
       setRouteSearchOpen(false);
@@ -1678,10 +1806,13 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
                 ) : (
                   <button
                     type="button"
-                    onClick={() => void handleLeave()}
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setEndConfirmOpen(true);
+                    }}
                     className="w-full text-left px-3 py-2.5 rounded-[8px] text-[13px] font-medium text-separated hover:bg-separated/10 cursor-pointer"
                   >
-                    Leave trip
+                    Leave convoy
                   </button>
                 )}
               </div>
@@ -1695,6 +1826,12 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
             <div className="inline-flex items-center gap-1.5 rounded-full bg-drifting px-3 py-1.5 text-[12px] font-semibold text-white shadow-2">
               <Icon name="sync" className="text-[16px] animate-spin" />
               <span>Rerouting...</span>
+            </div>
+          )}
+          {!isRerouting && mergingToConvoy && !diversionTarget && (
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-[12px] font-semibold text-on-primary shadow-2">
+              <Icon name="merge" className="text-[16px]" />
+              <span>Merging onto shared convoy road</span>
             </div>
           )}
           {diversionTarget && (
@@ -2347,8 +2484,8 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
             <div className="flex items-center justify-between gap-2">
               <button
                 type="button"
-                aria-label={isHost ? "End trip" : "Leave trip"}
-                onClick={() => (isHost ? setEndConfirmOpen(true) : void handleLeave())}
+                aria-label={isHost ? "Leave or end convoy" : "Leave convoy"}
+                onClick={() => setEndConfirmOpen(true)}
                 className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-surface-dim text-on-surface hover:bg-surface-variant cursor-pointer"
               >
                 <Icon name="close" className="text-[22px]" />
@@ -2617,35 +2754,53 @@ function LiveTrip({ uid, members, mine }: { uid: string; members: Member[]; mine
         </Suspense>
       )}
 
-      {/* Host Leave or End Trip Confirm Modal */}
+      {/* Leave / End Convoy Confirmation Modal */}
       <Modal
         open={endConfirmOpen}
         onClose={() => setEndConfirmOpen(false)}
-        title="End convoy trip?"
+        title={isHost ? "Leave or end convoy?" : "Leave convoy?"}
         actions={
-          <>
-            <Button variant="text" onClick={() => setEndConfirmOpen(false)}>
-              Cancel
-            </Button>
-            {members.filter((m) => m.userId !== uid).length > 0 && (
+          isHost ? (
+            <>
+              <Button variant="text" onClick={() => setEndConfirmOpen(false)}>
+                Cancel
+              </Button>
+              {members.filter((m) => m.userId !== uid).length > 0 && (
+                <Button
+                  variant="tonal"
+                  onClick={() => {
+                    setEndConfirmOpen(false);
+                    void handleLeave();
+                  }}
+                >
+                  Leave & pass host
+                </Button>
+              )}
+              <Button variant="danger" onClick={() => void handleEndTrip()}>
+                End for everyone
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button variant="text" onClick={() => setEndConfirmOpen(false)}>
+                Stay
+              </Button>
               <Button
-                variant="tonal"
+                variant="danger"
                 onClick={() => {
                   setEndConfirmOpen(false);
                   void handleLeave();
                 }}
               >
-                Leave & pass host
+                Leave convoy
               </Button>
-            )}
-            <Button variant="danger" onClick={() => void handleEndTrip()}>
-              End for everyone
-            </Button>
-          </>
+            </>
+          )
         }
       >
-        Ending the trip deletes all shared GPS positions immediately and moves everyone to the
-        summary screen.
+        {isHost
+          ? "Do you want to leave and hand over host, or end this convoy for everyone? Ending deletes all shared GPS positions immediately."
+          : "Do you want to leave this convoy? Your shared GPS position will be removed immediately."}
       </Modal>
 
       {/* Full-Screen SOS Overlay */}

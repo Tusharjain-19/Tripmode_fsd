@@ -42,6 +42,7 @@ function LobbyInner({ session }: { session: Session }) {
   const routes = useRoutes(trip?.id);
   const members = useMembers(trip?.id);
   const [qrOpen, setQrOpen] = useState(false);
+  const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [starting, setStarting] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -379,13 +380,7 @@ function LobbyInner({ session }: { session: Session }) {
             <Button
               variant="text"
               className="w-full text-separated"
-              onClick={async () => {
-                if (trip.id) await leaveTripRemote(trip.id, uid);
-                tripStore.leave();
-                tripStore.setTrip(null);
-                clearActive();
-                navigate("/");
-              }}
+              onClick={() => setLeaveConfirmOpen(true)}
             >
               Leave convoy
             </Button>
@@ -412,6 +407,37 @@ function LobbyInner({ session }: { session: Session }) {
             {trip.inviteCode}
           </div>
         </div>
+      </Modal>
+
+      {/* Leave Convoy Confirmation Modal */}
+      <Modal
+        open={leaveConfirmOpen}
+        onClose={() => setLeaveConfirmOpen(false)}
+        title="Leave convoy?"
+        actions={
+          <>
+            <Button variant="text" onClick={() => setLeaveConfirmOpen(false)}>
+              Stay
+            </Button>
+            <Button
+              variant="danger"
+              onClick={async () => {
+                setLeaveConfirmOpen(false);
+                if (trip.id) await leaveTripRemote(trip.id, uid);
+                tripStore.leave();
+                tripStore.setTrip(null);
+                clearActive();
+                navigate("/");
+              }}
+            >
+              Leave convoy
+            </Button>
+          </>
+        }
+      >
+        {isHost && approved.filter((m) => m.userId !== uid).length > 0
+          ? "Do you want to leave this convoy? Host control will pass to the next member."
+          : "Do you want to leave this convoy?"}
       </Modal>
 
       <Toast message={toast} onClose={() => setToast(null)} />
